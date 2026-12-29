@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Testes do agent-studio (ADR-08): ingestão OTLP/HTTP JSON -> DuckDB (#185), o serviço no compose e o `oute up`.
+# Testes do agent-studio (ADR-08): ingestão OTLP/HTTP JSON -> DuckDB (#185), o serviço no compose e o `oute-studio up`.
 # Sobe o app de verdade (uvicorn + DuckDB, venv com as dependências fixadas por hash; tests/lib/agent-studio.sh) em
 # 127.0.0.1 e confere só comportamento externo: código HTTP e o que ficou no DuckDB. Sem Docker.
 # Uso: tests/agent-studio.test.sh   (sai != 0 se algum caso falhar)
@@ -39,9 +39,9 @@ jq -c '.resourceLogs[0].scopeLogs[0].logRecords[0].timeUnixNano = "1759000000123
 jq -c '.resourceLogs[0].scopeLogs[0].logRecords[0] |= (del(.timeUnixNano) | .body.stringValue = "sem hora")' "$TMP/claude.json" > "$TMP/observed.json"
 
 # evento do oute-emit de verdade (oute-propose -> receptor falso), para repostar ao agent-studio
-H="$TMP/prop"; BIN="$TMP/bin"; mkdir -p "$H" "$BIN"; ln -s "$ROOT/docker/oute-emit" "$BIN/oute-emit"; rcv_start "$TMP/r1"
+H="$TMP/prop"; BIN="$TMP/bin"; mkdir -p "$H" "$BIN"; ln -s "$ROOT/tests/produtores/oute-emit" "$BIN/oute-emit"; rcv_start "$TMP/r1"
 PATH="$BIN:$PATH" OUTE_PROPOSE_AGENT=codex HOME="$H" OTEL_RESOURCE_ATTRIBUTES="host.name=oute-server,oute.instance=oute-agent" \
-  "$ROOT/docker/oute-propose" "Ver disco" <<<$'set -euo pipefail\necho oi' >/dev/null 2>&1
+  "$ROOT/tests/produtores/oute-propose" "Ver disco" <<<$'set -euo pipefail\necho oi' >/dev/null 2>&1
 rcv_stop
 EMIT="$(ls "$TMP/r1"/*.json 2>/dev/null | head -1)"
 check "oute-emit: evento capturado para o teste" test -n "$EMIT"
@@ -229,56 +229,41 @@ check "metrics: 503 = nada gravado"                    test "$(count metrics)" =
 SVC="$(compose_service agent-studio)"
 svc_has() { grep -qE -- "$1" <<<"$SVC"; }
 check "compose: serviço agent-studio existe"           test -n "$SVC"
-check "compose: só com o profile agent-studio"         svc_has '^    profiles: \[agent-studio\]$'
 check "compose: publicado só em 127.0.0.1"             svc_has '^      - "127\.0\.0\.1:\$\{OUTE_AGENT_STUDIO_PORT:-8430\}:8430"$'
 check "compose: nunca 0.0.0.0"                         bash -c '! grep -q "0\.0\.0\.0" <<<"$0"' "$(grep -v '^ *#' <<<"$SVC")"
 check "compose: mem_limit"                             svc_has '^    mem_limit: \$\{OUTE_AGENT_STUDIO_MEM:-6g\}$'
-check "compose: volume nomeado para o DuckDB (padrão; pasta do host com OUTE_AGENT_STUDIO_DIR)"         svc_has '^      - \$\{OUTE_AGENT_STUDIO_DIR:-oute-agent-studio\}:/data/agent-studio$'
-check "compose: volume declarado"                      grep -qx '  oute-agent-studio:' "$ROOT/docker/compose.yaml"
-check "compose: mesma imagem do agent"                 svc_has 'image: ghcr\.io/renatobardi/oute-agent:\$\{OUTE_VERSION:-latest\}'
+check "compose: o DuckDB fica na pasta do .env, obrigatória" grep -qF '      - ${OUTE_AGENT_STUDIO_DIR:?' <<<"$SVC"
+check "compose: nenhum volume do Docker (nasceria vazio)" bash -c '! grep -q "^volumes:" "$0"' "$ROOT/docker/compose.yaml"
+check "compose: imagem própria, na versão do checkout"  svc_has 'image: ghcr\.io/renatobardi/oute-studio:\$\{STUDIO_VERSION:-latest\}'
 check "compose: um processo (python -m agent_studio)"  svc_has 'entrypoint: \["/opt/agent-studio/venv/bin/python", "-m", "agent_studio"\]'
 check "compose: credencial de ingestão do ambiente (services.env)" svc_has 'AGENT_STUDIO_INGEST_TOKEN: \$\{AGENT_STUDIO_INGEST_TOKEN:-\}'
 check "compose: credencial de leitura do ambiente (agent.env)" svc_has 'AGENT_STUDIO_READ_TOKEN: \$\{AGENT_STUDIO_READ_TOKEN:-\}'
 check "Dockerfile: copia o pacote e instala por hash"  bash -c 'grep -q "COPY docker/agent-studio/agent_studio /opt/agent-studio/app/agent_studio" "$0" && grep -q -- "--require-hashes -r /opt/agent-studio/requirements.txt" "$0"' "$ROOT/docker/Dockerfile"
 
-# ---------------------------------------------------------------- 8. `oute up`: item do vault -> profile
-# só as funções do agent-studio (o script inteiro roda o case no fim)
-FUNCS="$(studio_oute_funcs)"
-check "scripts/oute: funções do agent-studio achadas"  test -n "$FUNCS"
-envf="$TMP/env"; : > "$envf"
+# ---------------------------------------------------------------- 8. `oute-studio up`: segredos conferidos antes de subir
+FUNCS="$(studio_cli_funcs)"
 T1="$(python3 -c "import secrets; print(secrets.token_hex(8))")"; S1="$(python3 -c "import secrets; print(secrets.token_hex(8))")"
-up() { studio_oute_up 'echo "profiles=${COMPOSE_PROFILES:-}"; echo "token=${AGENT_STUDIO_INGEST_TOKEN:-}"; echo "antigo=${AGENT_STUDIO_TOKEN:-}"' "$@"; }
-rm -f "$TMP/.env"
 R1="$(python3 -c "import secrets; print(secrets.token_hex(8))")"
+mkdir -p "$TMP/dados-duck" "$TMP/dados-surreal"
+PASTAS=(CONTAINER_UID="$(id -u)" OUTE_AGENT_STUDIO_DIR="$TMP/dados-duck" OUTE_SURREALDB_DIR="$TMP/dados-surreal")
+up() { studio_cli_up 'echo "sobe=1 token=$(env | sed -n s/^AGENT_STUDIO_INGEST_TOKEN=//p)"' "${PASTAS[@]}" "$@"; }
+rm -f "$TMP/.env"
 up AGENT_STUDIO_INGEST_TOKEN=$T1 AGENT_STUDIO_SURREAL_PASS=$S1
-check "sem OUTE_AGENT_STUDIO (Mac): não liga, sem aviso" test "$OUT" = "profiles="$'\n'"token=$T1"$'\n'"antigo="
+check "sem OUTE_AGENT_STUDIO: recusa"                  bash -c '[ "$1" = 1 ] && grep -q "não roda o agent-studio" <<<"$0"' "$OUT" "$RC"
 printf 'OUTE_AGENT_STUDIO=1\n' > "$TMP/.env"
 up AGENT_STUDIO_INGEST_TOKEN=$T1 AGENT_STUDIO_READ_TOKEN=$R1 AGENT_STUDIO_SURREAL_PASS=$S1
-check ".env com OUTE_AGENT_STUDIO=1, credenciais e senha: liga" grep -qx 'profiles=agent-studio' <<<"$OUT"
+check ".env ligado, credenciais e senha: sobe, com a ingestão exportada" grep -qx "sobe=1 token=$T1" <<<"$OUT"
 check "…e sem aviso"                                   bash -c '! grep -q aviso <<<"$0"' "$OUT"
-# transição (#256): só o token único de antes
-up AGENT_STUDIO_TOKEN=$T1 AGENT_STUDIO_SURREAL_PASS=$S1
-check "só o token antigo: liga, com ele na ingestão"   bash -c 'grep -qx "profiles=agent-studio" <<<"$0" && grep -qx "token=$1" <<<"$0"' "$OUT" "$T1"
-check "só o token antigo: o nome antigo não segue ao compose" grep -qx 'antigo=' <<<"$OUT"
-check "só o token antigo: avisa a transição e a pasta" grep -q 'aviso: transição (#256).*AGENT_STUDIO_INGEST_TOKEN.*pasta oute-services' <<<"$OUT"
-check "sem a credencial de leitura: avisa e sobe"      grep -q 'aviso: AGENT_STUDIO_READ_TOKEN não está em .*pasta oute-agent' <<<"$OUT"
+up AGENT_STUDIO_INGEST_TOKEN=$T1 AGENT_STUDIO_SURREAL_PASS=$S1
+check "sem a credencial de leitura: avisa e sobe"      bash -c 'grep -q "aviso: AGENT_STUDIO_READ_TOKEN" <<<"$0" && grep -q "^sobe=1" <<<"$0"' "$OUT"
 check "avisos sem valor de segredo"                    bash -c '! grep -qF -e "$1" -e "$2" <<<"$(grep aviso <<<"$0")"' "$OUT" "$T1" "$S1"
-up AGENT_STUDIO_INGEST_TOKEN=$T1 AGENT_STUDIO_TOKEN=${T1}velho AGENT_STUDIO_SURREAL_PASS=$S1 AGENT_STUDIO_READ_TOKEN=$R1
-check "credencial nova vence o token antigo, sem aviso" bash -c 'grep -qx "token=$1" <<<"$0" && ! grep -q aviso <<<"$0"' "$OUT" "$T1"
-up AGENT_STUDIO_INGEST_TOKEN=$T1 AGENT_STUDIO_READ_TOKEN=$R1 AGENT_STUDIO_SURREAL_PASS=$S1 COMPOSE_PROFILES=outro
-check "soma ao COMPOSE_PROFILES que já existe"         grep -qx 'profiles=outro,agent-studio' <<<"$OUT"
+up AGENT_STUDIO_INGEST_TOKEN=$T1 AGENT_STUDIO_READ_TOKEN=$T1 AGENT_STUDIO_SURREAL_PASS=$S1
+check "leitura igual à ingestão: recusa, sem mostrar o valor" bash -c '[ "$1" = 1 ] && grep -q "igual à credencial de ingestão" <<<"$0" && ! grep -qF "$2" <<<"$0"' "$OUT" "$RC" "$T1"
 up
-check "sem o item no vault: não liga"                  grep -qx 'profiles=' <<<"$OUT"
-check "sem o item no vault: avisa e cita o item"       grep -q 'aviso: OUTE_AGENT_STUDIO=1, mas AGENT_STUDIO_INGEST_TOKEN AGENT_STUDIO_SURREAL_PASS não está em .*services.env (item agent-studio da pasta oute-services' <<<"$OUT"
-check "sem o item no vault: não bloqueia (rc 0)"       test "$RC" = 0
+check "sem o item no cofre: recusa e diz o que falta"  bash -c '[ "$1" = 1 ] && grep -q "AGENT_STUDIO_INGEST_TOKEN AGENT_STUDIO_SURREAL_PASS não está em" <<<"$0"' "$OUT" "$RC"
 up AGENT_STUDIO_INGEST_TOKEN=$T1
-check "item sem a senha do SurrealDB: não liga"        grep -qx 'profiles=' <<<"$OUT"
-check "item sem a senha do SurrealDB: avisa qual falta" grep -q 'mas AGENT_STUDIO_SURREAL_PASS não está em' <<<"$OUT"
+check "sem a senha do SurrealDB: recusa e diz qual falta" bash -c '[ "$1" = 1 ] && grep -q "configurado: AGENT_STUDIO_SURREAL_PASS não está em" <<<"$0"' "$OUT" "$RC"
 rm -f "$TMP/.env"
-up OUTE_AGENT_STUDIO=1 AGENT_STUDIO_INGEST_TOKEN=$T1 AGENT_STUDIO_SURREAL_PASS=$S1
-check "OUTE_AGENT_STUDIO=1 no ambiente também liga"    grep -qx 'profiles=agent-studio' <<<"$OUT"
-check "up chama agent_studio_up depois dos segredos"   grep -q 'host_secrets "$refresh"; agent_studio_up;' "$ROOT/scripts/oute"
-check "down/status enxergam o profile"                 bash -c 'grep -q "\-\-profile \"\$STUDIO_PROFILE\" --profile \"\$LLM_PROXY_PROFILE\" down" "$0" && grep -q "\-\-profile \"\$STUDIO_PROFILE\" --profile \"\$LLM_PROXY_PROFILE\" ps" "$0"' "$ROOT/scripts/oute"
 
 # ---------------------------------------------------------------- 9. SurrealDB: estado derivado (#187)
 . "$ROOT/tests/lib/surreal.sh"
@@ -289,7 +274,7 @@ sq() { surreal_q "$1"; }
 
 # eventos de verdade: oute-emit lendo os artefatos (canal e rodada) -> receptor falso -> repostados ao agent-studio
 E="$TMP/emit"; mkdir -p "$E/outbox" "$E/inbox"; rcv_start "$TMP/r2"
-emit() { HOME="$E" PATH="$BIN:$PATH" OTEL_RESOURCE_ATTRIBUTES="host.name=oute-server,oute.instance=oute-agent" "$ROOT/docker/oute-emit" "$@"; }
+emit() { HOME="$E" PATH="$BIN:$PATH" OTEL_RESOURCE_ATTRIBUTES="host.name=oute-server,oute.instance=oute-agent" "$ROOT/tests/produtores/oute-emit" "$@"; }
 P1=20260929-074200-ver-disco; P2=20260929-074300-limpar; P3=20260929-074400-pendente; P4=20260929-074500-fora-de-ordem
 for p in $P1 $P2 $P3 $P4; do
   printf '# oute-propose\n# titulo: pedido %s\n# como: root\n# agente: claude\n# criado: 2026-09-29T07:%s:00Z\n\necho %s\n' \
@@ -397,13 +382,11 @@ check "DuckDB: eventos da rodada e do canal, uma vez"  test "$(count logs "WHERE
 # serviço surrealdb no compose
 SVC="$(compose_service surrealdb)"
 check "compose: surrealdb fixado por digest"           svc_has '^    image: \$\{OUTE_SURREALDB_IMAGE:-surrealdb/surrealdb:v[0-9.]+@sha256:[0-9a-f]{64}\}$'
-check "compose: surrealdb só no profile agent-studio"  svc_has '^    profiles: \[agent-studio\]$'
 check "compose: surrealdb sem porta publicada"         bash -c '! grep -qE "^    ports:" <<<"$0"' "$SVC"
 check "compose: surrealdb com mem_limit"               svc_has '^    mem_limit: \$\{OUTE_SURREALDB_MEM:-2g\}$'
-check "compose: surrealdb em RocksDB num volume"       bash -c 'grep -q "rocksdb:///data/surrealdb" <<<"$0" && grep -qF "      - \${OUTE_SURREALDB_DIR:-oute-surrealdb}:/data/surrealdb" <<<"$0"' "$SVC"
+check "compose: surrealdb em RocksDB na pasta do .env"       bash -c 'grep -q "rocksdb:///data/surrealdb" <<<"$0" && grep -qF "      - \${OUTE_SURREALDB_DIR:?" <<<"$0"' "$SVC"
 check "compose: surrealdb com senha do vault"          svc_has 'SURREAL_PASS: \$\{AGENT_STUDIO_SURREAL_PASS:-\}'
 check "compose: surrealdb sem --unauthenticated"       bash -c '! grep -q unauthenticated <<<"$0"' "$SVC"
-check "compose: volume-init dá o dono do volume"       grep -qF '      - ${OUTE_SURREALDB_DIR:-oute-surrealdb}:/v/surrealdb' "$ROOT/docker/compose.yaml"
 
 # ---------------------------------------------------------------- 10. telemetria própria ao collector (#188)
 # o agent-studio exporta pelo SDK OTel (OTLP/HTTP protobuf) ao receptor falso; o decodificador usa o proto do venv

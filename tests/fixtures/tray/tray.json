@@ -1,0 +1,250 @@
+{
+  "at": "2026-10-03T14:00:00Z",
+  "timezone": "America/Sao_Paulo",
+  "bar": {
+    "pending": 3,
+    "alerts": 1
+  },
+  "machines": [
+    {
+      "host": "oute-mac",
+      "state": "active",
+      "always_on": false,
+      "last_data": "2026-10-03T13:59:48Z",
+      "idle_seconds": 12
+    },
+    {
+      "host": "oute-server",
+      "state": "active",
+      "always_on": true,
+      "last_data": "2026-10-03T13:59:55Z",
+      "idle_seconds": 5
+    }
+  ],
+  "attention": {
+    "total": 4,
+    "rows": [
+      {
+        "id": "swarm-1003-1211|question||1791035400000000000",
+        "round": "swarm-1003-1211",
+        "name": "Brave_Otter",
+        "kind": "question",
+        "key": null,
+        "title": "Pergunta pendente do dispatcher",
+        "at": "2026-10-03T13:50:00Z",
+        "age_seconds": 600,
+        "url": "/rodada?id=swarm-1003-1211"
+      },
+      {
+        "id": "swarm-1003-1211|blocked|7|1791035100000000000",
+        "round": "swarm-1003-1211",
+        "name": "Brave_Otter",
+        "kind": "blocked",
+        "key": "7",
+        "title": "Sessão #7 parada (blocked)",
+        "at": "2026-10-03T13:45:00Z",
+        "age_seconds": 900,
+        "url": "/rodada?id=swarm-1003-1211"
+      },
+      {
+        "id": "swarm-1003-1211|ci|13|1791034800000000000",
+        "round": "swarm-1003-1211",
+        "name": "Brave_Otter",
+        "kind": "ci",
+        "key": "13",
+        "title": "CI reprovado no PR #13",
+        "at": "2026-10-03T13:40:00Z",
+        "age_seconds": 1200,
+        "url": "/rodada?id=swarm-1003-1211"
+      },
+      {
+        "id": "swarm-1003-1211|merged|12|1791034200000000000",
+        "round": "swarm-1003-1211",
+        "name": null,
+        "kind": "merged",
+        "key": "12",
+        "title": "PR #12 mergeado",
+        "at": "2026-10-03T13:30:00Z",
+        "age_seconds": 1800,
+        "url": "/rodada?id=swarm-1003-1211"
+      }
+    ]
+  },
+  "decisions": {
+    "total": 1,
+    "pending": [
+      {
+        "round": "swarm-1003-1211",
+        "host": "oute-server",
+        "instance": "oute-agent",
+        "question": "1. aprovar a triagem  2. cortar a #387",
+        "asked_at": "2026-10-03T13:50:00Z",
+        "age_seconds": 600,
+        "name": "Brave_Otter"
+      }
+    ]
+  },
+  "proposals": {
+    "available": true,
+    "total": 3,
+    "pending": [
+      {
+        "id": "p <b>5</b>&x=é",
+        "title": "Pedido de id estranho",
+        "as": "user",
+        "agent": "codex",
+        "host": "oute-mac",
+        "instance": "oute-agent",
+        "proposed_at": "2026-10-03T13:58:59Z",
+        "age_seconds": 61,
+        "url": "/pedido?id=p%20%3Cb%3E5%3C/b%3E%26x%3D%C3%A9"
+      },
+      {
+        "id": "20261003-135500-reiniciar-nginx",
+        "title": "Reiniciar nginx",
+        "as": "root",
+        "agent": "claude",
+        "host": "oute-server",
+        "instance": "oute-agent",
+        "proposed_at": "2026-10-03T13:55:00Z",
+        "age_seconds": 300,
+        "url": "/pedido?id=20261003-135500-reiniciar-nginx"
+      },
+      {
+        "id": "20261003-134000-listar-backups",
+        "title": "Listar backups",
+        "as": "user",
+        "agent": "claude",
+        "host": "oute-mac",
+        "instance": "oute-agent",
+        "proposed_at": "2026-10-03T13:40:00Z",
+        "age_seconds": 1200,
+        "url": "/pedido?id=20261003-134000-listar-backups"
+      }
+    ]
+  },
+  "steps": {
+    "available": true,
+    "total": 3,
+    "rows": [
+      {
+        "round": "swarm-1003-1211",
+        "kind": "fechamento",
+        "key": null,
+        "rev": 1,
+        "review": "aprovado",
+        "title": "Fechamento da rodada",
+        "published_at": "2026-10-03T13:58:00Z",
+        "age_seconds": 120,
+        "url": "/rodada?id=swarm-1003-1211#etapa-fechamento",
+        "name": "Brave_Otter"
+      },
+      {
+        "round": "swarm-1003-1211",
+        "kind": "merge",
+        "key": "12",
+        "rev": 2,
+        "review": "sem-revisor",
+        "title": "Pedido de merge #12",
+        "published_at": "2026-10-03T13:55:00Z",
+        "age_seconds": 300,
+        "url": "/rodada?id=swarm-1003-1211#etapa-merge-12",
+        "name": "Brave_Otter"
+      },
+      {
+        "round": "swarm-1003-1211",
+        "kind": "triagem",
+        "key": null,
+        "rev": 1,
+        "review": "reprovado",
+        "title": "Triagem",
+        "published_at": "2026-10-03T13:20:00Z",
+        "age_seconds": 2400,
+        "url": "/rodada?id=swarm-1003-1211#etapa-triagem",
+        "name": "Brave_Otter"
+      }
+    ]
+  },
+  "cost_today": {
+    "day": "2026-10-03",
+    "from": "2026-10-03T00:00:00Z",
+    "to": "2026-10-04T00:00:00Z",
+    "usd": 5.5404,
+    "real_usd": 0.0304,
+    "listed_usd": 5.51,
+    "estimated_usd": null,
+    "estimated": false,
+    "unpriced_calls": 1,
+    "agents": [
+      {
+        "agent": "claude",
+        "calls": 3,
+        "usd": 3.03,
+        "real_usd": 0.03,
+        "listed_usd": 3.0,
+        "estimated_usd": null,
+        "estimated": false,
+        "unpriced_calls": 0
+      },
+      {
+        "agent": "codex",
+        "calls": 3,
+        "usd": 2.51,
+        "real_usd": null,
+        "listed_usd": 2.51,
+        "estimated_usd": null,
+        "estimated": false,
+        "unpriced_calls": 1
+      }
+    ]
+  },
+  "errors_last_hour": {
+    "from": "2026-10-03T13:00:00Z",
+    "to": "2026-10-03T14:00:00Z",
+    "total": 3,
+    "rows": [
+      {
+        "host": "oute-mac",
+        "agent": "codex",
+        "spans": 1,
+        "logs": 1,
+        "total": 2
+      },
+      {
+        "host": "oute-server",
+        "agent": "claude",
+        "spans": 1,
+        "logs": 0,
+        "total": 1
+      }
+    ]
+  },
+  "alerts": [
+    {
+      "type": "queue",
+      "host": "oute-server",
+      "instance": "oute-agent",
+      "value": 0.8,
+      "unit": "ratio",
+      "limit": 0.5,
+      "since": "2026-10-03T13:58:00Z",
+      "evidence": {
+        "exporter": "otlphttp/agent-studio",
+        "metrics": [
+          "otelcol_exporter_queue_size",
+          "otelcol_exporter_queue_capacity"
+        ],
+        "size": 800.0,
+        "capacity": 1000.0,
+        "at": "2026-10-03T13:58:50Z"
+      },
+      "title": "Fila do collector acima do limite",
+      "text": "80% da fila (limite 50%)"
+    }
+  ],
+  "config": {
+    "errors": [
+      "[alerts]: chave desconhecida: foo"
+    ]
+  }
+}

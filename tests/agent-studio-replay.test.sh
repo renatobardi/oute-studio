@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Testes do replay do bucket no agent-studio (#159, ADR-08 §7): `oute studio replay` (scripts/oute, do host) e
+# Testes do replay do bucket no agent-studio (#159, ADR-08 §7): `oute-studio replay` (scripts/oute-studio, do host) e
 # `python -m agent_studio.replay` (dentro do serviço). O bucket é uma pasta ($TMP/bucket) servida por um `rclone`
 # falso (lsf/copyto); o `docker` falso só roda o `agent_studio.replay` real, com o ambiente que o container teria
 # (credencial de ingestão, porta), contra o agent-studio e o SurrealDB de verdade (venv e binário fixados, sem Docker).
@@ -130,17 +130,17 @@ OCI_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
 export F_LOG="$TMP/calls.log" F_BUCKET="$TMP/bucket" F_ARCHIVE="$TMP/archive.txt" F_EXPECT_KEY="$OCI_KEY"
 : > "$F_LOG"; : > "$F_ARCHIVE"
 
-# oute <args…>: o scripts/oute real, num ambiente só do teste (nada de credencial do host)
-oute() {
+# oute <args…>: o scripts/oute-studio real, num ambiente só do teste (nada de credencial do host)
+cli() {
   OUT="$(env -i PATH="$BIN:$PATH" HOME="$TMP/home" OUTE_HOME="$TMP/home/.oute" LANG=C.UTF-8 TMPDIR="$TMP" \
     OCI_S3_ACCESS_KEY="$OCI_KEY" OCI_S3_SECRET_KEY=segredo-do-teste OCI_S3_ENDPOINT=endpoint-do-teste OCI_S3_REGION=regiao-do-teste \
     OUTE_HOST=oute-teste F_LOG="$F_LOG" F_BUCKET="$F_BUCKET" F_ARCHIVE="$F_ARCHIVE" F_EXPECT_KEY="$F_EXPECT_KEY" \
     F_PORT="${F_PORT_OVERRIDE:-${STUDIO_URL##*:}}" F_PKG="$PKG" F_PY="$STUDIO_PY" STUDIO_TOKEN="$STUDIO_TOKEN" F_DOWN="${F_DOWN:-}" F_LSF_FAIL="${F_LSF_FAIL:-}" \
-    ${OUTE_ENV[@]+"${OUTE_ENV[@]}"} "$TMP/repo/scripts/oute" "$@" 2>&1)"; RC=$?
+    ${OUTE_ENV[@]+"${OUTE_ENV[@]}"} "$TMP/repo/scripts/oute-studio" "$@" 2>&1)"; RC=$?
 }
-# o scripts/oute roda de uma cópia, num checkout sem .env: o OUTE_AGENT_STUDIO do .env de quem roda o teste não entra
+# o scripts/oute-studio roda de uma cópia, num checkout sem .env: o OUTE_AGENT_STUDIO do .env de quem roda o teste não entra
 mkdir -p "$TMP/home/.oute" "$TMP/repo/scripts" "$TMP/repo/docker"
-cp "$ROOT/scripts/oute" "$TMP/repo/scripts/oute"; cp "$ROOT/VERSION" "$TMP/repo/VERSION"
+cp "$ROOT/scripts/oute-studio" "$TMP/repo/scripts/oute-studio"; cp "$ROOT/VERSAO" "$TMP/repo/VERSAO"
 OUTE_ENV=(OUTE_AGENT_STUDIO=1)
 
 # ---------------------------------------------------------------- agent-studio + SurrealDB de verdade
@@ -159,7 +159,7 @@ count_now() { studio_stop; NOW_COUNTS="$(counts)"; studio_start "$TMP/s" "${SENV
 count_now
 check "banco começa vazio" test "$NOW_COUNTS" = "logs=0 spans=0 metrics=0"
 # logs de dentro: a (4 logs de oute-server + 1 decided = 5), b (1), d e e (folga, 1 cada), g? (oute-mac fora com --host)
-oute studio replay --from 2026-10-01T11:30:00Z --to 2026-10-01T13:30:00Z --host oute-server
+cli replay --from 2026-10-01T11:30:00Z --to 2026-10-01T13:30:00Z --host oute-server
 check "replay de oute-server: rc 1 pelo objeto que não é gzip, o resto entra" test "$RC" = 1
 check "resumo de logs: 5 objetos de oute-server na faixa (a, b, d, e e o não-gzip), gravados 8, 1 falhou" \
   has_line "logs: objetos lidos=5 gravados=8 repetidos=0 falharam=1"
@@ -181,7 +181,7 @@ check "pedidos, rodada e sessão no SurrealDB" bash -c '[ "$1" = 2 ] && [ "$2" =
 check "o pedido decidido vem decidido" test "$(surreal_q 'SELECT state FROM pedido:`20261001-120000-reiniciar-nginx`' | jq -r '.[0].state')" = decidido
 
 # ---------------------------------------------------------------- 2. segunda vez: 0 novas
-oute studio replay --from 2026-10-01T11:30:00Z --to 2026-10-01T13:30:00Z --host oute-server
+cli replay --from 2026-10-01T11:30:00Z --to 2026-10-01T13:30:00Z --host oute-server
 check "segunda vez: nada gravado, tudo repetido" has_line "logs: objetos lidos=5 gravados=0 repetidos=8 falharam=1"
 check "segunda vez: traces e metrics repetidos" bash -c 'grep -qxF "traces: objetos lidos=1 gravados=0 repetidos=1 falharam=0" <<<"$1" && grep -qxF "metrics: objetos lidos=1 gravados=0 repetidos=2 falharam=0" <<<"$1"' _ "$OUT"
 count_now
@@ -192,7 +192,7 @@ studio_stop; surreal_stop; rm -rf "${TMP:?}/sdb/data"
 surreal_start "$TMP/sdb" || die "SurrealDB não voltou"
 studio_start "$TMP/s" "${SENV[@]}" || die "agent-studio não voltou"
 check "SurrealDB esvaziado: sem pedidos" test "$(sstate pedido)" = 0
-oute studio replay --from 2026-10-01T11:30:00Z --to 2026-10-01T13:30:00Z --host oute-server --signal logs
+cli replay --from 2026-10-01T11:30:00Z --to 2026-10-01T13:30:00Z --host oute-server --signal logs
 check "replay com o DuckDB intacto: nada novo no DuckDB (8 repetidos)" has_line "logs: objetos lidos=5 gravados=0 repetidos=8 falharam=1"
 check "pedidos, rodada e sessão voltaram" bash -c '[ "$1" = 2 ] && [ "$2" = 1 ] && [ "$3" = 1 ]' _ "$(sstate pedido)" "$(sstate rodada)" "$(sstate sessao)"
 check "o decidido voltou decidido, com o rc" test "$(surreal_q 'SELECT state, rc FROM pedido:`20261001-120000-reiniciar-nginx`' | jq -c '.[0] | [.state, .rc]')" = '["decidido",0]'
@@ -200,64 +200,64 @@ check "o pendente voltou pendente" test "$(surreal_q 'SELECT state FROM pedido:`
 check "só logs: o replay não tocou em traces nem metrics" bash -c '! grep -q "^traces:\|^metrics:" <<<"$1"' _ "$OUT"
 
 # ---------------------------------------------------------------- 4. filtros: host, legado, sinal, faixa
-oute studio replay --from 2026-10-01 --to 2026-10-02 --signal logs
+cli replay --from 2026-10-01 --to 2026-10-02 --signal logs
 check "sem --host: o dia 1 inteiro, com oute-mac e a partição das 8h (legado não): 7 objetos, 2 novos" \
   has_line "logs: objetos lidos=7 gravados=2 repetidos=8 falharam=1"
 count_now
 check "o legado ficou de fora sem --legacy" test "$NOW_COUNTS" = "logs=10 spans=1 metrics=2"
-oute studio replay --from 2026-10-01 --to 2026-10-02 --signal logs --legacy
+cli replay --from 2026-10-01 --to 2026-10-02 --signal logs --legacy
 check "--legacy: o objeto sem host= entra (1 gravado a mais)" has_line "logs: objetos lidos=8 gravados=1 repetidos=10 falharam=1"
-oute studio replay --from 2026-10-03 --to 2026-10-04 --host oute-server --signal logs
+cli replay --from 2026-10-03 --to 2026-10-04 --host oute-server --signal logs
 check "faixa do dia 3: só a partição do dia 3" has_line "logs: objetos lidos=1 gravados=1 repetidos=0 falharam=0"
 check "o replay do dia 3 não listou os outros sinais" bash -c '! grep -q "^traces:\|^metrics:" <<<"$1"' _ "$OUT"
-oute studio replay --from 2026-10-01T12:00:00Z --to 2026-10-01T12:30:00Z --host oute-server --signal metrics
+cli replay --from 2026-10-01T12:00:00Z --to 2026-10-01T12:30:00Z --host oute-server --signal metrics
 check "faixa curta dentro de uma hora: a partição dela entra (e as vizinhas, pela folga)" has_line "metrics: objetos lidos=1 gravados=0 repetidos=2 falharam=0"
-oute studio replay --from 2026-09-01 --to 2026-09-02 --host oute-server --signal traces
+cli replay --from 2026-09-01 --to 2026-09-02 --host oute-server --signal traces
 check "faixa sem objetos: lidos=0, rc 0" bash -c '[ "$1" = 0 ] && grep -qxF "traces: objetos lidos=0 gravados=0 repetidos=0 falharam=0" <<<"$2"' _ "$RC" "$OUT"
 
 # ---------------------------------------------------------------- 5. objeto ilegível (Archive)
 cp "$B/logs/host=oute-server/instance=oute-agent/year=2026/month=10/day=01/hour=12/logs_a.json.gz" "$F_BUCKET/$ARCH"
 echo "$ARCH" > "$F_ARCHIVE"
-oute studio replay --from 2026-10-01T12:00:00Z --to 2026-10-01T12:30:00Z --host oute-server --signal logs
+cli replay --from 2026-10-01T12:00:00Z --to 2026-10-01T12:30:00Z --host oute-server --signal logs
 check "Archive: listado e pulado, com o objeto dito" has_line "logs: objeto ilegível, pulado (Archive? restaure antes: ADR-08 §7): $ARCH"
 check "Archive: rc ≠ 0 no fim" test "$RC" != 0
 check "Archive: os outros objetos seguiram (a e b repetidos); 2 falhas: o Archive e o não-gzip" has_line "logs: objetos lidos=4 gravados=0 repetidos=6 falharam=2"
 
 # ---------------------------------------------------------------- 5b. listagem: sem o prefixo do sinal e com erro do rclone
 mv "$B/traces" "$TMP/traces-fora"
-oute studio replay --from 2026-10-01 --to 2026-10-02 --signal traces
+cli replay --from 2026-10-01 --to 2026-10-02 --signal traces
 check "sinal sem nenhum objeto no bucket (rclone rc 3): lidos=0, rc 0" bash -c '[ "$1" = 0 ] && grep -qxF "traces: objetos lidos=0 gravados=0 repetidos=0 falharam=0" <<<"$2"' _ "$RC" "$OUT"
 mv "$TMP/traces-fora" "$B/traces"
-F_LSF_FAIL=1 oute studio replay --from 2026-10-01 --to 2026-10-02 --signal traces
+F_LSF_FAIL=1 cli replay --from 2026-10-01 --to 2026-10-02 --signal traces
 check "rclone que não lista (rc 5): erro dito, rc 1, nada reenviado" bash -c '[ "$1" = 1 ] && grep -q "traces: não consegui listar oci:oute-observability/otel/traces (rclone rc 5)" <<<"$2" && ! grep -q "^traces: objetos" <<<"$2"' _ "$RC" "$OUT"
 
 # ---------------------------------------------------------------- 6. erros de uso e de ambiente
-OUTE_ENV=(OUTE_X=); oute studio replay --from 2026-10-01 --to 2026-10-02
+OUTE_ENV=(OUTE_X=); cli replay --from 2026-10-01 --to 2026-10-02
 check "fora do host com o agent-studio: erro claro, rc 1, nada listado" bash -c '[ "$1" = 1 ] && grep -q "só roda no host com o agent-studio (OUTE_AGENT_STUDIO=1" <<<"$2"' _ "$RC" "$OUT"
 OUTE_ENV=(OUTE_AGENT_STUDIO=1)
 before="$(wc -l < "$F_LOG")"
-oute studio replay --from 2026-10-02 --to 2026-10-01
+cli replay --from 2026-10-02 --to 2026-10-01
 check "--from depois de --to: rc 2" test "$RC" = 2
-oute studio replay --from ontem --to 2026-10-01
+cli replay --from ontem --to 2026-10-01
 check "--from inválido: rc 2 e diz o formato" bash -c '[ "$1" = 2 ] && grep -q "ISO 8601" <<<"$2"' _ "$RC" "$OUT"
-oute studio replay --from 2026-10-01 --to 2026-13-01
+cli replay --from 2026-10-01 --to 2026-13-01
 check "--to com mês 13: rc 2" test "$RC" = 2
-oute studio replay --from 2026-10-01
+cli replay --from 2026-10-01
 check "sem --to: rc 2" test "$RC" = 2
-oute studio replay --from 2026-10-01 --to 2026-10-02 --signal xyz
+cli replay --from 2026-10-01 --to 2026-10-02 --signal xyz
 check "--signal desconhecido: rc 2" test "$RC" = 2
-oute studio replay --from 2026-10-01 --to 2026-10-02 --host '../x'
+cli replay --from 2026-10-01 --to 2026-10-02 --host '../x'
 check "--host com barra: rc 2" test "$RC" = 2
-oute studio replay --from 2026-10-01 --to 2026-10-02 --nada
+cli replay --from 2026-10-01 --to 2026-10-02 --nada
 check "opção desconhecida: rc 2" test "$RC" = 2
-oute studio outra
-check "oute studio sem replay: rc 2" test "$RC" = 2
+cli outra
+check "oute-studio sem comando: rc 2" test "$RC" = 2
 check "nenhum erro de uso chegou ao rclone nem ao docker" test "$(wc -l < "$F_LOG")" = "$before"
-F_DOWN=1 oute studio replay --from 2026-10-01 --to 2026-10-02
+F_DOWN=1 cli replay --from 2026-10-01 --to 2026-10-02
 check "agent-studio fora do ar: erro claro, rc 1" bash -c '[ "$1" = 1 ] && grep -q "oute-agent-studio não está de pé" <<<"$2"' _ "$RC" "$OUT"
 F_DOWN=""
 OUTE_ENV=(OUTE_AGENT_STUDIO=1 OCI_S3_ACCESS_KEY=)
-oute studio replay --from 2026-10-01 --to 2026-10-02
+cli replay --from 2026-10-01 --to 2026-10-02
 check "sem a credencial do bucket: erro claro, rc 1" bash -c '[ "$1" = 1 ] && grep -q "oci-storage ausente" <<<"$2"' _ "$RC" "$OUT"
 OUTE_ENV=(OUTE_AGENT_STUDIO=1)
 
@@ -358,9 +358,9 @@ rp ok /dev/null
 check "stdin vazio: rc 2, objeto ilegível" bash -c '[ "$1" = 2 ] && grep -q "ilegível" <<<"$2"' _ "$RPRC" "$RPERR"
 printf '[1,2]' > "$TMP/arr.json"; rp ok "$TMP/arr.json"
 check "JSON que não é objeto: rc 2" test "$RPRC" = 2
-# o resumo do `oute studio replay` quando a ingestão recusa (400): o objeto conta como falha e a saída é rc 1
+# o resumo do `oute-studio replay` quando a ingestão recusa (400): o objeto conta como falha e a saída é rc 1
 echo 400 > "$TMP/stub.mode"
-F_PORT_OVERRIDE="$SP" oute studio replay --from 2026-10-01T12:00:00Z --to 2026-10-01T12:30:00Z --host oute-server --signal metrics
+F_PORT_OVERRIDE="$SP" cli replay --from 2026-10-01T12:00:00Z --to 2026-10-01T12:30:00Z --host oute-server --signal metrics
 check "ingestão que recusa (400): objeto conta como falha, dito pela chave, rc 1" bash -c '[ "$1" = 1 ] && grep -qxF "metrics: objetos lidos=1 gravados=0 repetidos=0 falharam=1" <<<"$2" && grep -q "^metrics: falhou no replay: otel/metrics/host=oute-server/.*metrics_a.json.gz$" <<<"$2"' _ "$RC" "$OUT"
 echo ok > "$TMP/stub.mode"
 check "uso: sem sinal = rc 2" bash -c 'env AGENT_STUDIO_INGEST_TOKEN=x PYTHONPATH="$1" "$2" -m agent_studio.replay </dev/null 2>/dev/null; [ $? = 2 ]' _ "$PKG" "$STUDIO_PY"

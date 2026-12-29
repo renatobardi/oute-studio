@@ -2,7 +2,7 @@
 # Testes da cópia de segurança do DuckDB do agent-studio (#570). O agent-studio guarda tudo, sem retenção, e é o único
 # processo que abre o arquivo: a cópia sai de dentro dele (`ATTACH` + `COPY FROM DATABASE` num cursor próprio), é um
 # retrato consistente e não segura a ingestão. `POST /v1/backup` (credencial de ingestão) grava em `<pasta do banco>/backup/`,
-# uma por vez, e o `python -m agent_studio.backup` é o cliente que o `oute studio backup` roda no container; com
+# uma por vez, e o `python -m agent_studio.backup` é o cliente que o `oute-studio backup` roda no container; com
 # `--check`, abre uma cópia (stdin) só para leitura e conta as linhas.
 # Chama o Store e o app pelo ASGI (tests/lib/studio_asgi.py); sem servidor de verdade, sem rede e sem Docker.
 # Uso: tests/agent-studio-backup.test.sh   (sai != 0 se algum caso falhar)

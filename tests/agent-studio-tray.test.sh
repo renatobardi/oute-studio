@@ -2,7 +2,7 @@
 # Testes do `GET /v1/tray` do agent-studio (#205, ADR-08 §10): o contrato da resposta que o tray no Mac (#158) lê a
 # cada 15 s. Máquinas (pela hora de chegada), pedidos pendentes do SurrealDB com o link do "ver script", custo de hoje
 # (total e por agente, estimado marcado), erros na última hora por host × agente, alertas (com title e text prontos, #344)
-# e os contadores da barra, e a fixture do app (tray/Tests/Fixtures) com as mesmas chaves e tipos da resposta real.
+# e os contadores da barra, e a fixture do app (tests/fixtures/tray) com as mesmas chaves e tipos da resposta real.
 # O DuckDB e o SurrealDB de exemplo nascem pela ingestão de verdade (POST /v1/traces, /v1/logs e /v1/metrics), com as
 # horas em volta de agora; o custo e os alertas são conferidos contra o `/v1/usage` e o `/v1/alerts` (mesma regra).
 # Mais a lógica direto em Python (host parado, outro dia, limite de pedidos), o SurrealDB fora e o tempo de resposta
@@ -250,7 +250,7 @@ check "SurrealDB fora: o resto do menu igual"          jqe --argjson r "$R" '.ba
 # fixture do app do tray (#344): mesmas chaves e mesmos tipos da resposta real. Pedido local e de outro host, id com
 # caractere inválido, custo estimado e sem preço e alerta vêm de R; o contador nulo, de D (SurrealDB fora).
 echo "$D" > "$TMP/tray-down.json"
-FIX="$ROOT/tray/Tests/Fixtures"
+FIX="$ROOT/tests/fixtures/tray"
 shape_cmp() { python3 - "$@" <<'PY'
 import json, sys
 def shape(v):

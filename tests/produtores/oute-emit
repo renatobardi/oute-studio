@@ -1,0 +1,1443 @@
+#!/usr/bin/env python3
+"""oute-emit — eventos operacionais (ADR-04, adendo #124): um log OTel por fato de rodada, pedido ou sessão, ao bucket e
+ao agent-studio (ADR-08, pipeline logs/studio do collector).
+
+  oute-emit canal <id>               fase atual do pedido: proposto (outbox/<id>.sh) ou decidido (inbox/<id>.out)
+  oute-emit snapshot [<id>…]         lista dos pedidos que estão na outbox do host agora (#815): o `oute approve` manda a
+                                     cada volta; o agent-studio tira do pendente o pedido que uma lista posterior não tem
+  oute-emit swarm <rodada> <linha>   a linha que o oute-swarm acabou de gravar no log da rodada (a linha `etapa …`, #507, leva
+                                     o texto da etapa: o arquivo em ~/.oute/swarm/<rodada>/etapas/, no corpo do evento)
+  oute-emit task <opened|reopened|removed> <quem chamou> chave=valor…
+                                     sessão do oute-task (#128): repo, slug, id, agent, base, reason, legacy, round, session;
+                                     escolha do seletor (#219): phase, origin, model, effort; como abriu (#825): abertura
+  oute-emit regression chave=valor…  resultado de uma rodada do oute-regression (#366, #484): run, image, claude, codex, models, calls, secs,
+                                     rounds, result, green, red, unverified, cost, tasks, agent (quem causou)
+  oute-emit sidebar chave=valor…     uma atualização do sidebar do herdr pelo plugin oute.rodada (#722): trigger, result, panes,
+                                     workspaces, rounds, ms, quota, studio. Só contagens e nomes fixos, nunca texto de sessão
+  oute-emit quota <spawn|close|open> snapshot da cota das assinaturas (#347): lê `oute-quota --json` (teto de 8 s) e manda
+                                     oute.quota.used_pct e oute.quota.reset_in_seconds por agente e janela (métricas, OTLP
+                                     /v1/metrics) e, para agente sem leitura, o evento oute.quota.unknown com o motivo
+  oute-emit doctor                   captura do ai-memory (#725): lê o ~/.oute/doctor/last.json que o `oute-doctor` acabou de gravar
+                                     e manda, por agente, oute.memory.capture.missing_pct, .local e .captured e, do Codex,
+                                     oute.memory.capture.hooks_untrusted (métricas, OTLP /v1/metrics, na hora da conferência)
+  oute-emit backfill                 os mesmos leitores sobre o que é anterior ao corte (~/.oute/emit/since); uma vez
+  oute-emit backfill --from <ISO> [--to <ISO>] [--dry-run]
+                                     os mesmos leitores sobre a janela [from, to) pela hora do fato (#261), sem olhar o
+                                     corte nem o backfill.done; --dry-run só conta por tipo, sem enviar
+  oute-emit run [--attr k=v]… -- <comando…>
+                                     roda o comando com o ambiente de telemetria do ~/.oute_env (#507): o shell do Bash tool do
+                                     Claude Code não herda as OTEL_* (#250), e um agente headless que ele chame (o revisor do
+                                     `oute-swarm step review`) não enviaria o consumo dele. Só o que faltar no ambiente, só as
+                                     chaves do TELEMETRY_KEYS, nunca source; --attr acrescenta k=v ao OTEL_RESOURCE_ATTRIBUTES.
+                                     Único verbo que não é best-effort: repassa entrada, saída e o código de saída do comando
+                                     (127 se não existe; 2 no uso inválido, sem rodar nada)
+  oute-emit flush                    só reenvia o spool (o entrypoint chama na subida)
+  oute-emit reconcile                decided de todo inbox/*.out ainda não enviado (o entrypoint chama na subida) e
+                                     round.closed de toda rodada com a marca `fechada` no disco e sem o evento enviado
+                                     (#654; também a cada `oute-emit swarm`)
+
+Lê ele mesmo os artefatos locais (o chamador só diz "aconteceu algo com X"); a sessão do oute-task é a exceção: o
+oute-task passa os campos, porque no removed a worktree (e a marca dela) já não existe. OTLP/HTTP JSON em
+${OTEL_EXPORTER_OTLP_ENDPOINT}/v1/logs; origem do OTEL_RESOURCE_ATTRIBUTES, service.name=oute.
+Sem as variáveis no ambiente (#250: o shell do Bash tool do Claude Code não as herda), endpoint e origem saem do
+~/.oute_env que o entrypoint grava: só lido (nunca source), só OTEL_EXPORTER_OTLP_ENDPOINT,
+OTEL_EXPORTER_OTLP_LOGS_ENDPOINT e OTEL_RESOURCE_ATTRIBUTES; variável com valor no ambiente vence, uma a uma (o
+endpoint como par). Sem endpoint em nenhum dos dois, não envia nem guarda no spool.
+Best-effort: teto de ~2 s por chamada, sempre sai com 0, nunca escreve no stdout. Erro só em stderr com
+OUTE_EMIT_DEBUG=1 (o resumo do backfill sai sempre em stderr). A saída do script executado no host nunca é lida:
+o leitor do .out para na primeira linha em branco.
+Métricas (#347): vão ao mesmo coletor em /v1/metrics (o endpoint de logs com o sufixo trocado), sem spool: o
+snapshot seguinte substitui o que se perdeu. Spool (#166), dos eventos: POST que falha (coletor fora, timeout, 5xx) vai para ~/.oute/emit/spool/ (um arquivo por envio,
+gravação atômica, até 50 MB; cheio = descarta e conta em ~/.oute/emit/spool.dropped). Toda chamada reenvia o
+spool antes, como foi gravado (mesmo oute.event.id e hora do fato), dentro do mesmo teto.
+Reconciliação (#167): ~/.oute/emit/decided/<id> marca o pedido cujo oute.canal.decided já foi enviado (POST aceito
+ou guardado no spool), ao vivo ou na subida. Na subida, todo .out sem marca e com a decisão a partir do corte
+(~/.oute/emit/since) sai; o anterior ao corte é do backfill.
+"""
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+HOME = os.path.expanduser("~")
+SWARM = os.path.join(HOME, ".oute", "swarm")
+EMIT = os.path.join(HOME, ".oute", "emit")
+INBOX = os.environ.get("OUTE_INBOX") or os.path.join(HOME, "inbox")
+OUTBOX = os.environ.get("OUTE_OUTBOX") or os.path.join(HOME, "outbox")
+SPOOL = os.path.join(EMIT, "spool")
+SPOOL_BAD = os.path.join(EMIT, "spool.bad")
+DROPPED = os.path.join(EMIT, "spool.dropped")
+DECIDED = os.path.join(EMIT, "decided")
+ROUNDS_CLOSED = os.path.join(EMIT, "rounds-closed")  # uma marca por rodada com o round.closed enviado (#654)
+SPOOL_MAX = int(os.environ.get("OUTE_EMIT_SPOOL_MAX") or 50 * 2**20)  # a variável só existe para os testes
+SPOOL_BATCH = 2**20
+TIMEOUT = 2.0
+MIN_POST = 0.05
+BACKFILL_TIMEOUT = 10.0
+BACKFILL_CHUNK = 200
+ID_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-z0-9-]+$")
+ROUND_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+
+def debug(msg):
+    if os.environ.get("OUTE_EMIT_DEBUG") == "1":
+        print(f"oute-emit: {msg}", file=sys.stderr)
+
+
+class Skip(Exception):
+    """linha ou artefato que não dá para interpretar (o backfill conta, o ao vivo ignora)"""
+
+
+# ---------------------------------------------------------------- OTLP
+def ns(ts):
+    """ISO UTC (2026-09-27T15:08:33Z) -> nanossegundos; None = agora"""
+    if ts is None:
+        return time.time_ns()
+    if not TS_RE.match(ts):
+        raise Skip(f"hora inválida: {ts}")
+    return int(datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()) * 10**9
+
+
+def anyvalue(v):
+    if isinstance(v, bool):
+        return {"boolValue": v}
+    if isinstance(v, int):
+        return {"intValue": str(v)}
+    if isinstance(v, float):
+        return {"doubleValue": v}
+    return {"stringValue": str(v)}
+
+
+def kvs(d):
+    return [{"key": k, "value": anyvalue(v)} for k, v in d.items() if v is not None and v != ""]
+
+
+# ---------------------------------------------------------------- endpoint e origem (#250)
+OTEL_KEYS = ("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "OTEL_RESOURCE_ATTRIBUTES")
+OUTE_ENV_MAX = 2**20
+# o ambiente de telemetria que o `oute-emit run` repassa a um agente headless (#507): as OTEL_* do Claude Code e as duas
+# chaves que o ligam; nenhuma outra chave do ~/.oute_env (credencial, ai-memory…) sai daqui
+TELEMETRY_KEYS = OTEL_KEYS + (
+    "OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_LOGS_EXPORTER", "OTEL_METRICS_EXPORTER", "OTEL_TRACES_EXPORTER",
+    "OTEL_LOG_USER_PROMPTS", "OTEL_LOG_TOOL_DETAILS", "OTEL_LOG_ASSISTANT_RESPONSES",
+    "CLAUDE_CODE_ENABLE_TELEMETRY", "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA")
+ATTR_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}=[A-Za-z0-9._-]{1,128}$")
+_oute_env = None
+
+
+def declared(keys):
+    """as chaves `keys` do ~/.oute_env (o entrypoint grava com declare -px): só lido, nunca source, só essas chaves; linha de
+    uma delas fora do formato ou repetida = chave ausente; arquivo ausente, ilegível, grande demais ou fora de UTF-8 = nada"""
+    out = {}
+    key_re = re.compile(r"^declare -x (%s)(=|$)" % "|".join(keys))
+    # a linha que o `declare -px` do entrypoint grava para valor sem caractere de controle: aspas duplas, com \ antes de
+    # " $ ` e \ (o $'…' de valor com controle não é lido: a chave fica ausente)
+    decl_re = re.compile(r'^declare -x (%s)="((?:[^"\\$`]|\\["$`\\])*)"$' % "|".join(keys))
+    seen, bad = set(), set()
+    try:
+        with open(os.path.join(HOME, ".oute_env"), "rb") as f:
+            raw = f.read(OUTE_ENV_MAX + 1)
+        if len(raw) > OUTE_ENV_MAX:
+            raise ValueError("grande demais")
+        text = raw.decode("utf-8")
+    except (OSError, ValueError) as e:
+        debug(f"~/.oute_env: {e}")
+        return out
+    for line in text.split("\n"):
+        m = key_re.match(line)
+        if not m:
+            continue
+        k = m.group(1)
+        v = decl_re.match(line)
+        if k in seen or (m.group(2) and not v):
+            bad.add(k)
+        seen.add(k)
+        if v:
+            out[k] = re.sub(r'\\(["$`\\])', r"\1", v.group(2))
+    for k in bad:
+        debug(f"~/.oute_env: {k} fora do formato ou repetida; ignorada")
+        out.pop(k, None)
+    return out
+
+
+def oute_env():
+    """endpoint e origem do ~/.oute_env (#250): o shell do Bash tool do Claude Code não herda as OTEL_*. Só as três chaves
+    de OTEL_KEYS (`declared`)"""
+    global _oute_env
+    if _oute_env is None:
+        _oute_env = declared(OTEL_KEYS)
+    return _oute_env
+
+
+def otel(key):
+    """variável com valor no ambiente vence; sem ela, o ~/.oute_env. O endpoint vale como um par (o de logs e o
+    base): qualquer um dos dois no ambiente = nada do arquivo"""
+    if os.environ.get(key):
+        return os.environ[key]
+    if key in OTEL_KEYS[:2] and any(os.environ.get(k) for k in OTEL_KEYS[:2]):
+        return None
+    return oute_env().get(key) or None
+
+
+def resource(agent):
+    attrs = {}
+    for part in (otel("OTEL_RESOURCE_ATTRIBUTES") or "").split(","):
+        k, sep, v = part.partition("=")
+        if sep and k.strip():
+            attrs[urllib.parse.unquote(k.strip())] = urllib.parse.unquote(v.strip())
+    attrs["service.name"] = "oute"
+    attrs["oute.agent"] = agent
+    return attrs
+
+
+def event_id(name, scope, ts, key="", nth=1):
+    """oute.event.id: fixo por fato (#165). sha256 de tipo + rodada/pedido + hora do fato (o texto, nunca a hora de
+    envio) + o que distingue o fato + a ocorrência de linha idêntica; 32 hex. Sem aleatoriedade: repetição (timeout,
+    spool, restart, backfill) leva o mesmo id, e a ingestão deduplica por ele"""
+    raw = "\x1f".join((name, scope, ts or "", key, str(nth)))
+    return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+
+def event(name, agent, ts, attrs, body=None, scope="", key="", nth=1):
+    """um evento = (agente, registro de log OTLP)"""
+    attrs = {"event.name": name, "oute.event.id": event_id(name, scope, ts, key, nth), "oute.agent": agent, **attrs}
+    rec = {
+        "timeUnixNano": str(ns(ts)),
+        "observedTimeUnixNano": str(time.time_ns()),
+        "severityNumber": 9,
+        "severityText": "INFO",
+        "eventName": name,
+        "attributes": kvs(attrs),
+    }
+    if body is not None:
+        rec["body"] = {"stringValue": body}
+    return agent, rec
+
+
+def endpoint():
+    ep = otel("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT")
+    if ep:
+        return ep
+    base = otel("OTEL_EXPORTER_OTLP_ENDPOINT")
+    return base.rstrip("/") + "/v1/logs" if base else None
+
+
+def _alarm(*_):
+    raise TimeoutError("timeout")
+
+
+def resource_logs(events):
+    """eventos -> resourceLogs do OTLP (um por agente), com o resource de agora"""
+    by_agent = {}
+    for agent, rec in events:
+        by_agent.setdefault(agent, []).append(rec)
+    return [{"resource": {"attributes": kvs(resource(a))},
+             "scopeLogs": [{"scope": {"name": "oute-emit"}, "logRecords": recs}]}
+            for a, recs in by_agent.items()]
+
+
+def metrics_endpoint():
+    """/v1/metrics do mesmo coletor: o endpoint de logs com o sufixo trocado; fora do padrão /v1/logs, sem métrica"""
+    ep = endpoint()
+    if not ep:
+        return None
+    if ep.endswith("/v1/logs"):
+        return ep[: -len("/v1/logs")] + "/v1/metrics"
+    debug(f"endpoint de logs fora do padrão /v1/logs ({ep}): sem como derivar o de métricas")
+    return None
+
+
+def post_logs(logs, timeout):
+    """um POST com os resourceLogs. "ok" = aceito; "retry" = coletor fora, timeout, 5xx/408/429 (vale guardar);
+    "bad" = recusa permanente (4xx: reenviar não adianta)"""
+    return post_json(endpoint(), {"resourceLogs": logs}, timeout)
+
+
+def post_json(ep, payload, timeout):
+    if not ep:
+        debug("sem endpoint (OTEL_EXPORTER_OTLP_ENDPOINT vazio no ambiente e no ~/.oute_env)")
+        return "bad"
+    if timeout < MIN_POST:
+        return "retry"
+    req = urllib.request.Request(ep, data=json.dumps(payload).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    # teto de verdade: o timeout do urllib vale por operação de socket, não para o POST inteiro
+    signal.signal(signal.SIGALRM, _alarm)
+    signal.setitimer(signal.ITIMER_REAL, timeout)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            if 200 <= r.status < 300:
+                return "ok"
+            debug(f"{ep}: HTTP {r.status}")
+            return "retry"
+    except urllib.error.HTTPError as e:
+        debug(f"{ep}: HTTP {e.code}")
+        return "bad" if 400 <= e.code < 500 and e.code not in (408, 429) else "retry"
+    except Exception as e:  # noqa: BLE001 — best-effort: nada derruba o chamador
+        debug(f"{ep}: {e}")
+        return "retry"
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+
+
+def post(events, timeout=TIMEOUT):
+    """manda os eventos num POST, sem spool (backfill). True = aceito"""
+    if not events:
+        return True
+    return post_logs(resource_logs(events), timeout) == "ok"
+
+
+# ---------------------------------------------------------------- spool (#166)
+def spool_files():
+    """arquivos prontos do spool, do mais antigo ao mais novo (o nome começa pela hora em ns)"""
+    try:
+        return sorted(f for f in os.listdir(SPOOL) if f.endswith(".json") and not f.startswith("."))
+    except OSError:
+        return []
+
+
+def spool_bytes():
+    total = 0
+    for f in spool_files():
+        try:
+            total += os.path.getsize(os.path.join(SPOOL, f))
+        except OSError:
+            pass
+    return total
+
+
+def dropped():
+    try:
+        return int((read_text(DROPPED) or "0").strip() or 0)
+    except ValueError:
+        return 0
+
+
+def count_drop():
+    os.makedirs(EMIT, exist_ok=True)
+    with open(DROPPED, "a+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)  # só o tempo de somar 1
+        f.seek(0)
+        try:
+            n = int(f.read().strip() or 0) + 1
+        except ValueError:
+            n = 1
+        f.seek(0)
+        f.truncate()
+        f.write(f"{n}\n")
+    return n
+
+
+def stamp(events):
+    """todo evento leva o estado do spool na hora do envio (o alerta é do agent-studio, #150)"""
+    extra = kvs({"oute.emit.spool.bytes": spool_bytes(), "oute.emit.spool.dropped": dropped()})
+    for _, rec in events:
+        rec["attributes"] += extra
+
+
+def quarantine(path):
+    """arquivo do spool que não dá para reenviar (ilegível ou recusado com 4xx): sai do spool, não se perde"""
+    os.makedirs(SPOOL_BAD, exist_ok=True)
+    try:
+        os.replace(path, os.path.join(SPOOL_BAD, os.path.basename(path)))
+    except OSError:
+        pass
+    debug(f"spool: {os.path.basename(path)} não reenviável, movido para {SPOOL_BAD}")
+
+
+def spool(logs):
+    """guarda o envio que falhou como está (resource, id e hora do fato), gravação atômica. Cheio = descarta.
+    True = guardado"""
+    data = json.dumps({"resourceLogs": logs}).encode()
+    os.makedirs(SPOOL, exist_ok=True)
+    size = spool_bytes()
+    if size + len(data) > SPOOL_MAX:
+        n = count_drop()
+        debug(f"spool cheio ({size} de {SPOOL_MAX} bytes): evento descartado; descartes: {n}")
+        return False
+    name = f"{time.time_ns():020d}-{os.getpid()}"
+    tmp = os.path.join(SPOOL, f".{name}.tmp")
+    with open(tmp, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, os.path.join(SPOOL, name + ".json"))
+    debug(f"coletor indisponível: evento guardado no spool ({name}.json, spool com {size + len(data)} bytes)")
+    return True
+
+
+def drain(deadline):
+    """reenvia o spool, do mais antigo ao mais novo, em lotes de ~1 MB, até o prazo. Cada arquivo sai como foi
+    gravado: nunca recalcula o oute.event.id (ao vivo, a ocorrência vem da contagem no log, que já mudou).
+    Trava não bloqueante: quem não pega pula. False = o coletor falhou (ou o prazo acabou) no meio"""
+    if not endpoint() or not spool_files():
+        return True
+    try:
+        lock = open(os.path.join(SPOOL, ".lock"), "a")
+    except OSError as e:
+        debug(f"spool: {e}")
+        return True
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            debug("spool: outra chamada está esvaziando; pulei")
+            return True
+        names = spool_files()  # de novo, já com a trava
+        i = 0
+        while i < len(names):
+            batch, logs, size = [], [], 0
+            while i < len(names) and (not batch or size < SPOOL_BATCH):
+                path = os.path.join(SPOOL, names[i])
+                i += 1
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        rl = json.load(f)["resourceLogs"]
+                    if not isinstance(rl, list):
+                        raise ValueError("resourceLogs não é lista")
+                    size += os.path.getsize(path)
+                except FileNotFoundError:
+                    continue
+                except (OSError, ValueError, KeyError, TypeError):
+                    quarantine(path)
+                    continue
+                batch.append((path, rl))
+                logs += rl
+            if not batch:
+                continue
+            r = post_logs(logs, deadline - time.monotonic())
+            if r == "bad" and len(batch) > 1:
+                # lote recusado com 4xx: um arquivo ruim não leva os bons junto; de novo, um por um
+                for path, rl in batch:
+                    r = post_logs(rl, deadline - time.monotonic())
+                    if r == "retry":
+                        return False
+                    settle(path, r)
+                continue
+            if r == "retry":
+                return False
+            for path, _ in batch:
+                settle(path, r)
+        return True
+
+
+def settle(path, result):
+    """arquivo do spool depois do POST: aceito = sai; recusado com 4xx = spool.bad"""
+    if result == "bad":
+        quarantine(path)
+        return
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def send(events, deadline, drained):
+    """ao vivo: manda o evento novo no tempo que sobrou; falhou (ou o coletor já falhou no reenvio) = spool.
+    "ok" = aceito; "spool" = guardado no spool; "retry" = falhou e não coube no spool; "bad" = recusa permanente
+    (4xx) ou sem endpoint. Enviado = "ok" ou "spool" (o spool é a única fila de reenvio)"""
+    if not events or not endpoint():
+        if events:
+            debug("sem endpoint (OTEL_EXPORTER_OTLP_ENDPOINT vazio no ambiente e no ~/.oute_env)")
+        return "bad"
+    stamp(events)
+    logs = resource_logs(events)
+    r = post_logs(logs, deadline - time.monotonic()) if drained else "retry"
+    if r == "retry" and spool(logs):
+        return "spool"
+    return r
+
+
+# ---------------------------------------------------------------- canal
+def header(path):
+    """cabeçalho '# chave: valor' até a primeira linha em branco (o resto do arquivo nunca é lido)"""
+    h = {}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if not line.strip():
+                break
+            m = re.match(r"^# ([a-z0-9]+): ?(.*)$", line)
+            if m:
+                h.setdefault(m.group(1), m.group(2))
+    return h
+
+
+def script_body(path):
+    """o script do pedido, sem o cabeçalho do oute-propose"""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    head, sep, rest = text.partition("\n\n")
+    return rest if sep and head.startswith("# oute-propose") else text
+
+
+def proposed_file(pid):
+    for d in ("", "done", "rejected"):
+        p = os.path.join(OUTBOX, d, pid + ".sh")
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def canal_proposed(pid, path):
+    h = header(path)
+    agent = h.get("agente", "") or "unknown"
+    if agent == "desconhecido":
+        agent = "unknown"
+    body = script_body(path)
+    return event("oute.canal.proposed", agent, h.get("criado"), {
+        "oute.canal.id": pid,
+        "oute.canal.title": h.get("titulo"),
+        "oute.canal.as": "root" if h.get("como") == "root" else "user",
+        "oute.canal.size": len(body.encode()),
+        "oute.canal.sessao": h.get("sessao"),  # a linha `# sessao:` do arquivo (#735): o approve_sha a refaz
+    }, body, scope=f"canal/{pid}")
+
+
+def canal_decided(pid, path):
+    h = header(path)
+    if "recusado" in h:
+        decision, when = "recusado", h["recusado"]
+    elif "aprovado" in h:
+        decision, when = "executado", h["aprovado"]
+    else:
+        raise Skip(f"{pid}.out sem aprovado/recusado")
+    ts, _, who = when.partition(" por ")
+    ts = ts.strip()
+    num = lambda v: int(v) if v and re.fullmatch(r"-?\d+", v) else None  # noqa: E731
+    # `# aprovador: human-dark` (#843): o `oute approve --dark` decidiu pelo hash do contrato, sem humano na hora
+    return event("oute.canal.decided", "human-dark" if h.get("aprovador") == "human-dark" else "human", ts, {
+        "oute.canal.id": pid,
+        "oute.canal.decision": decision,
+        "oute.canal.rc": num(h.get("rc")),
+        "oute.canal.duration_s": num(h.get("duracao", "").split(" ")[0]),
+        "oute.canal.output_bytes": num(h.get("saida", "").split(" ")[0]),
+        "oute.canal.approver": who.strip(),
+        "oute.canal.sha256": h.get("sha256"),
+    }, scope=f"canal/{pid}", key=decision)  # nunca leva corpo: a saída do host não sai daqui
+
+
+def mark_decided(events):
+    """registra os pedidos cujo decided foi enviado (arquivo vazio por pedido: sem trava, sem reescrever lista)"""
+    for _, rec in events:
+        if rec["eventName"] != "oute.canal.decided":
+            continue
+        pid = next(a["value"]["stringValue"] for a in rec["attributes"] if a["key"] == "oute.canal.id")
+        os.makedirs(DECIDED, exist_ok=True)
+        open(os.path.join(DECIDED, pid), "a").close()
+
+
+def cmd_canal(pid):
+    if not ID_RE.match(pid):
+        raise Skip(f"id inválido: {pid}")
+    out = os.path.join(INBOX, pid + ".out")
+    if os.path.isfile(out):
+        return [canal_decided(pid, out)]
+    src = proposed_file(pid)
+    if src:
+        return [canal_proposed(pid, src)]
+    raise Skip(f"pedido {pid} não encontrado")
+
+
+# #815: a lista dos pedidos que estão na outbox do host agora. O agent-studio tira do pendente o pedido que uma lista
+# posterior (com folga de 60 s) não tem: pedido de teste, que nunca chegou ao canal, não fica para sempre na tela.
+# Lista com mais de SNAPSHOT_MAX ids, ou id fora do formato, não sai: sem a lista inteira, nenhum pedido se esconde.
+SNAPSHOT_MAX = 1000
+
+
+def cmd_snapshot(ids):
+    if len(ids) > SNAPSHOT_MAX or not all(ID_RE.match(i) for i in ids):
+        raise Skip("lista de pedidos inválida ou grande demais")
+    ids = sorted(set(ids))
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    key = hashlib.sha256(" ".join(ids).encode()).hexdigest()[:16]
+    return [event("oute.canal.snapshot", "human", now, {
+        "oute.canal.ids": json.dumps(ids),
+        "oute.canal.count": len(ids),
+    }, scope="canal/snapshot", key=key)]
+
+
+# ---------------------------------------------------------------- swarm
+def meta(rdir):
+    m = {}
+    try:
+        with open(os.path.join(rdir, "meta"), encoding="utf-8") as f:
+            for line in f:
+                k, sep, v = line.rstrip("\n").partition("=")
+                if sep:
+                    m[k] = v
+    except OSError:
+        pass
+    return m
+
+
+def spawned(rdir, slug):
+    """campos da última linha do spawned da sessão: slug pane agente início aba repo tipo assinatura"""
+    found = None
+    try:
+        with open(os.path.join(rdir, "spawned"), encoding="utf-8") as f:
+            for line in f:
+                p = line.split()
+                if p and p[0] == slug:
+                    found = p
+    except OSError:
+        pass
+    return found
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+STEP_KINDS = ("triagem", "merge", "kaizen", "fechamento", "ciclo")
+STEP_REVIEWS = ("aprovado", "reprovado", "sem-revisor")
+STEP_REFCHECKS = ("ok", "falhou", "ausente")
+STEP_MAX = 32768  # bytes; o mesmo teto do `oute-swarm step publish` (ADR-08)
+STEP_RE = {"key": re.compile(r"^(-|[1-9][0-9]{0,8})$"), "rev": re.compile(r"^[1-9][0-9]{0,3}$"),
+           "sha": re.compile(r"^[0-9a-f]{64}$"), "model": re.compile(r"^(-|[A-Za-z0-9][]A-Za-z0-9._[-]{0,63})$"),
+           "cycle": re.compile(r"^(-|[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[0-9]+)$")}
+
+
+def step_event(rdir, agent, ts, rest, base, fact):
+    """linha `etapa <tipo> <chave|-> <rev> <review> <sha256> <autor|-> <revisor|-> <refcheck> <ciclo|->` (#507) ->
+    oute.swarm.step.published, com o texto da etapa no corpo. O texto é o arquivo que o `oute-swarm step publish` conferiu:
+    se o arquivo sumiu, passou do teto ou não tem mais aquele sha256, o fato não é emitido (o backfill conta como pulado)"""
+    p = rest.split(" ")
+    if len(p) != 9:
+        raise Skip(f"etapa com {len(p)} campos, esperava 9")
+    kind, key, rev, review, sha, writer, reviewer, refcheck, cycle = p
+    if (kind not in STEP_KINDS or review not in STEP_REVIEWS or refcheck not in STEP_REFCHECKS
+            or not (STEP_RE["key"].match(key) and STEP_RE["rev"].match(rev) and STEP_RE["sha"].match(sha)
+                    and STEP_RE["model"].match(writer) and STEP_RE["model"].match(reviewer)
+                    and STEP_RE["cycle"].match(cycle))):
+        raise Skip("etapa com campo fora do formato")
+    if (kind == "merge") != (key != "-"):
+        raise Skip("etapa: a chave (PR) vale só no merge")
+    if kind == "ciclo" and cycle == "-":  # #509: a etapa `ciclo` leva sempre o ciclo (`<dono>/<repo>#<n>`)
+        raise Skip("etapa ciclo sem o ciclo")
+    path = os.path.join(rdir, "etapas", f"{kind}{'' if key == '-' else '-' + key}.r{rev}.md")
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(STEP_MAX + 1)
+        text = raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise Skip(f"etapa: texto ilegível ({type(e).__name__})") from None
+    if len(raw) > STEP_MAX or hashlib.sha256(raw).hexdigest() != sha:
+        raise Skip("etapa: texto acima do teto ou diferente do sha256 publicado")
+    dash = lambda v: None if v == "-" else v  # noqa: E731
+    return event("oute.swarm.step.published", agent, ts, {
+        **base, "oute.swarm.step.kind": kind, "oute.swarm.step.key": dash(key), "oute.swarm.step.rev": int(rev),
+        "oute.swarm.step.sha256": sha, "oute.swarm.step.review": review, "oute.swarm.step.writer": dash(writer),
+        "oute.swarm.step.reviewer": dash(reviewer), "oute.swarm.step.refcheck": refcheck,
+        "oute.swarm.cycle": dash(cycle)}, text, key=f"{kind}\x1f{key}\x1f{rev}", **fact)
+
+
+def swarm_event(rnd, line, nth=1):
+    """linha do log da rodada -> evento (o mesmo parser do ao vivo e do backfill). nth = ocorrência desta linha
+    idêntica no log (1 = primeira): distingue fatos repetidos no mesmo segundo (ex.: dois tell iguais)"""
+    rdir = os.path.join(SWARM, rnd)
+    m = meta(rdir)
+    agent = m.get("agent") or "claude"
+    base = {"oute.swarm.round": rnd}
+    line = line.rstrip("\n")
+    text = None
+    if "\t" in line:  # tell: o texto repassado vem depois de um TAB (a mensagem nunca tem TAB)
+        line, text = line.split("\t", 1)
+    parts = line.split(" ", 2)
+    if len(parts) < 2 or not TS_RE.match(parts[0]):
+        raise Skip("linha sem hora")
+    ts, kind, rest = parts[0], parts[1], (parts[2] if len(parts) > 2 else "")
+    # id: chave pelos campos que definem o fato, não pela linha crua (a linha reescrita pelo backfill das rodadas
+    # antigas é mais curta que a do ao vivo)
+    fact = {"scope": f"swarm/{rnd}", "nth": nth}
+    if kind == "abertura":
+        repo = m.get("repo", "")
+        return event("oute.swarm.round.opened", agent, ts, {
+            **base, "oute.swarm.repo": os.path.basename(repo) if repo else None,
+            "oute.swarm.max": int(m["max"]) if m.get("max", "").isdigit() else None,
+            "oute.swarm.label": m.get("label"),
+            # agente das sessões da rodada (#212): só com --agent na abertura (workers= no meta)
+            "oute.swarm.round.agent": m.get("workers"),
+            # nome amigável da rodada (#605): sorteado na abertura e gravado em name= do meta; rodada antiga não tem
+            "oute.swarm.round.name": m.get("name")}, **fact)
+    if kind == "spawn":
+        slug = rest.split(" ", 1)[0]
+        p = spawned(rdir, slug)
+        if not slug or not p:
+            raise Skip(f"spawn de {slug or '?'} sem linha no spawned")
+        repo = p[5] if len(p) > 5 else m.get("repo", "")
+        return event("oute.swarm.session.spawned", agent, ts, {
+            **base, "oute.swarm.session": slug, "oute.swarm.issue": int(slug.split("-", 1)[0]),
+            "oute.swarm.session.agent": p[2] if len(p) > 2 else None,
+            "oute.swarm.repo": os.path.basename(repo) if repo else None,
+            "oute.swarm.kaizen": len(p) > 6 and p[6] == "kaizen",
+            # assinatura da sessão (#678, 8º campo do spawned; `-` e linha antiga: sem o atributo)
+            "oute.swarm.session.subscription": p[7] if len(p) > 7 and SUBSCRIPTION_RE.fullmatch(p[7]) else None},
+            read_text(os.path.join(rdir, slug + ".prompt")), key=slug, **fact)
+    if kind == "tell":
+        slug, _, res = rest.partition(" ")
+        if res.startswith("ok"):
+            result, reason = "ok", None
+        elif res.startswith("recusado:"):
+            result, reason = "recusado", res[len("recusado:"):].strip()
+        else:
+            raise Skip(f"tell sem resultado: {line}")
+        return event("oute.swarm.tell", agent, ts, {
+            **base, "oute.swarm.session": slug, "oute.swarm.tell.result": result,
+            "oute.swarm.tell.reason": reason, "oute.swarm.tell.forced": "--force" in res}, text,
+            key=f"{rest}\t{text or ''}", **fact)
+    if kind == "watch":
+        mt = re.match(r"^\[([a-z]+)\] (.*)$", rest)
+        if not mt:
+            raise Skip(f"watch sem tipo: {line}")
+        return event(f"oute.swarm.watch.{mt.group(1)}", agent, ts,
+                     {**base, "oute.swarm.source": "watch"}, rest, key=rest, **fact)
+    if kind == "close" and rest:
+        slug = rest.split(" ", 1)[0]
+        return event("oute.swarm.session.closed", agent, ts, {**base, "oute.swarm.session": slug}, key=slug, **fact)
+    if kind == "pergunta" and rest.strip():  # #386: o dispatcher parou esperando o Bardi; o corpo é a pergunta
+        return event("oute.swarm.round.asked", agent, ts, base, rest.strip()[:300], key=rest.strip()[:300], **fact)
+    if kind == "resposta":  # #386: o Bardi respondeu; sem corpo (a resposta não vai ao log)
+        return event("oute.swarm.round.answered", agent, ts, base, **fact)
+    if kind == "subagente" and rest.strip():  # #832: o dispatcher delegou a um subagente; o corpo é o motivo (até 300 caracteres)
+        return event("oute.swarm.round.subagent", agent, ts, base, rest.strip()[:300], key=rest.strip()[:300], **fact)
+    if kind == "rodada" and rest.startswith("fechada"):
+        return event("oute.swarm.round.closed", agent, ts, base, **fact)
+    if kind == "etapa":  # #507: o texto de uma etapa da rodada, para a página do agent-studio
+        return step_event(rdir, agent, ts, rest, base, fact)
+    raise Skip(f"tipo de linha desconhecido: {kind}")
+
+
+def mark_round_closed(events):
+    """registra as rodadas cujo round.closed foi enviado (arquivo vazio por rodada, como o `decided/` do canal)"""
+    for _, rec in events:
+        if rec["eventName"] != "oute.swarm.round.closed":
+            continue
+        rnd = next(a["value"]["stringValue"] for a in rec["attributes"] if a["key"] == "oute.swarm.round")
+        os.makedirs(ROUNDS_CLOSED, exist_ok=True)
+        open(os.path.join(ROUNDS_CLOSED, rnd), "a").close()
+
+
+def round_closed_event(rnd):
+    """o round.closed de uma rodada com a marca `fechada` no disco (#654), ou None sem a marca. Com a linha `rodada
+    fechada` no log, é ela (a última) pelo mesmo parser do ao vivo: mesmo id, e a repetição deduplica. Sem a linha (marca
+    gravada fora do `oute-swarm close`), a hora é a do conteúdo da marca ou, com a marca vazia ou ilegível, a de
+    alteração do arquivo"""
+    rdir = os.path.join(SWARM, rnd)
+    mark = os.path.join(rdir, "fechada")
+    if not os.path.isfile(mark):
+        return None
+    log = (read_text(os.path.join(rdir, "log")) or "").splitlines()
+    lines = [ln for ln in log if re.match(r"^\S+ rodada fechada", ln)]
+    if lines:
+        return swarm_event(rnd, lines[-1], lines.count(lines[-1]))
+    ts = (read_text(mark) or "").strip()
+    if not TS_RE.match(ts):
+        ts = datetime.fromtimestamp(os.path.getmtime(mark), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return swarm_event(rnd, f"{ts} rodada fechada")
+
+
+def reconcile_rounds(cut, deadline, drained):
+    """round.closed de toda rodada fechada no disco, sem marca em rounds-closed/ e com o fechamento a partir do corte
+    (o anterior é do backfill). Cobre a marca `fechada` gravada sem o `oute-swarm close` e o evento que não saiu.
+    Enviado ou no spool = marcado; sem endpoint ou spool cheio = fica para a próxima chamada. -> drained"""
+    try:
+        rounds = sorted(d for d in os.listdir(SWARM) if ROUND_RE.match(d))
+    except OSError:
+        return drained
+    events = []
+    for rnd in rounds:
+        if os.path.exists(os.path.join(ROUNDS_CLOSED, rnd)):
+            continue
+        try:
+            ev = round_closed_event(rnd)
+        except (Skip, OSError, ValueError) as e:
+            debug(f"reconcile: rodada {rnd}: {e}")
+            continue
+        if ev and int(ev[1]["timeUnixNano"]) >= cut:
+            events.append(ev)
+    for i in range(0, len(events), BACKFILL_CHUNK):
+        chunk = events[i:i + BACKFILL_CHUNK]
+        r = send(chunk, deadline, drained)
+        if r in ("ok", "spool"):
+            mark_round_closed(chunk)
+        drained = drained and r in ("ok", "bad")  # coletor falhou: o resto vai direto ao spool
+    debug(f"reconcile: {len(events)} round.closed pendente(s)")
+    return drained
+
+
+def emit_cut():
+    """o corte do host (~/.oute/emit/since) em ns, ou None sem ele"""
+    since = (read_text(os.path.join(EMIT, "since")) or "").strip()
+    return ns(since) if TS_RE.match(since) else None
+
+
+def cmd_swarm(rnd, line):
+    """a linha acabou de entrar no log (o slog grava antes de chamar): é a última ocorrência dela até aqui"""
+    if not ROUND_RE.match(rnd):
+        raise Skip(f"rodada inválida: {rnd}")
+    line = line.rstrip("\n")
+    log = (read_text(os.path.join(SWARM, rnd, "log")) or "").splitlines()
+    return [swarm_event(rnd, line, max(1, log.count(line)))]
+
+
+# ---------------------------------------------------------------- sessões do oute-task (#128)
+TASK_KEYS = {"id": "oute.task.id", "repo": "oute.task.repo", "slug": "oute.task.slug", "agent": "oute.task.agent",
+             "base": "oute.task.base", "reason": "oute.task.reason", "legacy": "oute.task.legacy",
+             "round": "oute.swarm.round", "session": "oute.swarm.session",
+             # escolha do seletor (ADR-02, #219), só no opened e no reopened
+             "phase": "oute.task.phase", "origin": "oute.task.origin", "model": "oute.task.model",
+             "effort": "oute.task.effort",
+             # confiança do Jev (#257): presente quando ele respondeu, com origem jev ou padrao
+             "confidence": "oute.task.confidence",
+             # motivo da reserva no Codex (ADR-02, #258): só quando a sessão abriu na reserva
+             "reserve": "oute.task.reserve",
+             # assinatura de onde a sessão saiu para a reserva (#598): o agente do evento é a de destino
+             "reserve_from": "oute.task.reserve_from",
+             # assinatura da sessão (#678): claude, zai ou codex; a zai é o agente claude na API da Z.ai
+             "subscription": "oute.task.subscription",
+             # como a sessão abriu (#825): aba (numa aba do herdr), terminal ou sem-tela
+             "abertura": "oute.task.abertura"}
+TASK_REASONS = ("merged", "empty", "detached")
+TASK_ABERTURAS = ("aba", "terminal", "sem-tela")
+TASK_ORIGINS = ("manual", "label", "jev", "padrao")
+TASK_RESERVES = ("indisponivel", "cota")
+SELECT_KEYS = ("phase", "origin", "model", "effort", "confidence", "reserve", "reserve_from", "subscription")
+SUBSCRIPTION_RE = re.compile(r"[a-z][a-z0-9-]{0,31}")
+
+
+def cmd_task(kind, caller, pairs):
+    """oute.task.opened/reopened/removed: os campos vêm do oute-task (chave=valor; valor vazio = campo ausente).
+    Nunca leva corpo. Hora do fato = agora; id do evento = tipo + sessão (o id dela; sem id, repo e slug) + hora +
+    motivo: o mesmo fato repetido no mesmo segundo é um evento só"""
+    if kind not in ("opened", "reopened", "removed"):
+        raise Skip(f"evento de sessão desconhecido: {kind}")
+    f = {}
+    for p in pairs:
+        k, sep, v = p.partition("=")
+        if not sep or k not in TASK_KEYS:
+            raise Skip(f"campo de sessão inválido: {p}")
+        if v:
+            f[k] = v
+    if not f.get("repo") or not f.get("slug"):
+        raise Skip("sessão sem repo ou slug")
+    if kind == "removed":
+        if f.get("reason") not in TASK_REASONS:
+            raise Skip(f"motivo de remoção inválido: {f.get('reason')}")
+        for k in SELECT_KEYS:
+            f.pop(k, None)
+    else:
+        f.pop("reason", None)
+        if "origin" in f and f["origin"] not in TASK_ORIGINS:
+            raise Skip(f"origem da escolha inválida: {f['origin']}")
+        if "reserve" in f and f["reserve"] not in TASK_RESERVES:
+            raise Skip(f"motivo da reserva inválido: {f['reserve']}")
+        if "reserve_from" in f and ("reserve" not in f or not SUBSCRIPTION_RE.fullmatch(f["reserve_from"])):
+            raise Skip(f"assinatura de origem da reserva inválida: {f['reserve_from']}")
+        if "subscription" in f and not SUBSCRIPTION_RE.fullmatch(f["subscription"]):
+            raise Skip(f"assinatura inválida: {f['subscription']}")
+        if "confidence" in f:
+            if not re.fullmatch(r"0(\.[0-9]+)?|1(\.0+)?", f["confidence"]):
+                raise Skip(f"confiança inválida: {f['confidence']}")
+            f["confidence"] = float(f["confidence"])
+    if "abertura" in f and f["abertura"] not in TASK_ABERTURAS:
+        raise Skip(f"abertura inválida: {f['abertura']}")
+    if "legacy" in f:
+        if f["legacy"] != "true":
+            raise Skip(f"legacy inválido: {f['legacy']}")
+        f["legacy"] = True
+    if not re.fullmatch(r"[a-z0-9_-]{1,32}", caller):
+        caller = "unknown"
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return [event(f"oute.task.{kind}", caller, ts, {TASK_KEYS[k]: v for k, v in f.items()},
+                  scope=f"task/{f.get('id') or f['repo'] + '-' + f['slug']}", key=f.get("reason", ""))]
+
+
+# ---------------------------------------------------------------- regressão dos agentes (#366)
+REGRESSION_VER = re.compile(r"[A-Za-z0-9._+-]{1,64}")
+REGRESSION_TASKS = re.compile(r"([a-z0-9-]+(@[a-z0-9-]+|:codex)?=(verde|vermelho|nao-verificado),)*[a-z0-9-]+(@[a-z0-9-]+|:codex)?=(verde|vermelho|nao-verificado)")
+REGRESSION_MODELS = re.compile(r"[A-Za-z0-9._+-]{1,64}(,[A-Za-z0-9._+-]{1,64}){0,7}")
+
+
+def cmd_regression(pairs):
+    """oute.regression.run: o resultado de uma rodada do oute-regression. Só números e nomes fixos (versões, rodadas,
+    verde/vermelho por tarefa, custo): nunca texto de prompt nem de resposta. Hora do fato = agora; id do evento =
+    tipo + id da rodada (`run`): o mesmo envio repetido é um evento só"""
+    f = {}
+    for p in pairs:
+        k, sep, v = p.partition("=")
+        if not sep or k not in ("run", "image", "claude", "codex", "rounds", "result", "green", "red", "unverified",
+                                "cost", "tasks", "agent", "models", "calls", "secs"):
+            raise Skip(f"campo de regressão inválido: {p}")
+        f[k] = v
+    if not re.fullmatch(r"[a-z0-9-]{1,64}", f.get("run", "")):
+        raise Skip("regressão sem run válido")
+    for k in ("image", "claude", "codex"):
+        if k in f and not REGRESSION_VER.fullmatch(f[k]):
+            raise Skip(f"versão inválida em {k}")
+    if f.get("result") not in ("verde", "vermelho"):
+        raise Skip(f"resultado inválido: {f.get('result')}")
+    attrs = {"oute.regression.run": f["run"], "oute.regression.result": f["result"]}
+    for k in ("rounds", "green", "red", "unverified", "calls", "secs"):
+        if k in f:
+            if not re.fullmatch(r"[0-9]{1,6}", f[k]):
+                raise Skip(f"número inválido em {k}")
+            attrs[f"oute.regression.{k}"] = int(f[k])
+    if "cost" in f:
+        if not re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6})?", f["cost"]):
+            raise Skip("custo inválido")
+        attrs["oute.regression.cost_usd"] = float(f["cost"])
+    if "tasks" in f:
+        if not REGRESSION_TASKS.fullmatch(f["tasks"]):
+            raise Skip("tarefas fora do formato")
+        attrs["oute.regression.tasks"] = f["tasks"]
+    if "models" in f:
+        if not REGRESSION_MODELS.fullmatch(f["models"]):
+            raise Skip("modelos fora do formato")
+        attrs["oute.regression.models"] = f["models"]
+    for k, a in (("image", "image"), ("claude", "cli.claude"), ("codex", "cli.codex")):
+        if k in f:
+            attrs[f"oute.regression.{a}"] = f[k]
+    caller = f.get("agent", "human")
+    if not re.fullmatch(r"[a-z0-9_-]{1,32}", caller):
+        caller = "unknown"
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return [event("oute.regression.run", caller, ts, attrs, scope=f"regression/{f['run']}")]
+
+# ---------------------------------------------------------------- sidebar do herdr (#722)
+SIDEBAR_RESULTS = ("ok", "parcial", "erro")
+SIDEBAR_SOURCES = ("ok", "unknown", "erro", "off")
+SIDEBAR_COUNTS = ("panes", "workspaces", "rounds", "ms")
+
+
+def cmd_sidebar(pairs):
+    """oute.herdr.sidebar.sync: uma atualização do sidebar pelo plugin oute.rodada. Só contagens, duração e nomes
+    fixos (o evento do herdr que disparou, o resultado, o estado de cada fonte): nunca nome de sessão nem texto.
+    `oute.agent` = unknown (o plugin não é agente; ADR-04, "quem causou"). Hora do fato = agora; o id leva o gatilho,
+    então duas atualizações no mesmo segundo com o mesmo gatilho são uma"""
+    f = {}
+    for p in pairs:
+        k, sep, v = p.partition("=")
+        if not sep or k not in ("trigger", "result", "quota", "studio", *SIDEBAR_COUNTS):
+            raise Skip(f"campo do sidebar inválido: {p}")
+        f[k] = v
+    if f.get("result") not in SIDEBAR_RESULTS:
+        raise Skip(f"resultado do sidebar inválido: {f.get('result')}")
+    if not re.fullmatch(r"[a-z0-9_.]{1,48}", f.get("trigger", "")):
+        raise Skip("sidebar sem trigger válido")
+    attrs = {"oute.herdr.sidebar.result": f["result"], "oute.herdr.sidebar.trigger": f["trigger"]}
+    for k in ("quota", "studio"):
+        if k in f:
+            if f[k] not in SIDEBAR_SOURCES:
+                raise Skip(f"estado de fonte inválido em {k}")
+            attrs[f"oute.herdr.sidebar.{k}"] = f[k]
+    for k in SIDEBAR_COUNTS:
+        if k in f:
+            if not re.fullmatch(r"[0-9]{1,7}", f[k]):
+                raise Skip(f"número inválido em {k}")
+            attrs[f"oute.herdr.sidebar.{k}"] = int(f[k])
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return [event("oute.herdr.sidebar.sync", "unknown", ts, attrs, scope="sidebar", key=f["trigger"])]
+
+# ---------------------------------------------------------------- cota das assinaturas (#347)
+QUOTA_MOMENTS = ("spawn", "close", "open")
+QUOTA_AGENTS = ("claude", "codex")
+QUOTA_WINDOWS = ("5h", "7d")
+QUOTA_READ_TIMEOUT = float(os.environ.get("OUTE_EMIT_QUOTA_TIMEOUT") or 8)  # o oute-quota tem teto de ~6 s; a variável só existe para os testes
+QUOTA_REASON_RE = re.compile(r"^[a-z0-9-]{1,32}$")
+
+
+def read_quota():
+    """o JSON do `oute-quota --json` ou None (comando ausente, estouro do teto, saída que não é JSON). Saída 1 (todos
+    unknown) também traz JSON; só a falta de JSON válido (ex.: uso, código 2) é falha"""
+    exe = shutil.which("oute-quota")
+    if not exe:
+        debug("oute-quota ausente: sem snapshot de cota")
+        return None
+    try:
+        r = subprocess.run([exe, "--json"], capture_output=True, text=True, timeout=QUOTA_READ_TIMEOUT,
+                           stdin=subprocess.DEVNULL, check=False)
+        data = json.loads(r.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        debug(f"oute-quota: {e}")
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("agents"), dict) else None
+
+
+def quota_resource(agent):
+    """a origem do host e o agente da assinatura; a marca de sessão (oute.task.*, oute.swarm.*) não vale para um
+    snapshot do host"""
+    attrs = {k: v for k, v in resource(agent).items() if not k.startswith(("oute.task.", "oute.swarm."))}
+    return {"attributes": kvs(attrs)}
+
+
+def gauge(name, unit, points):
+    return {"name": name, "unit": unit, "gauge": {"dataPoints": points}}
+
+
+def cmd_quota(moment, data, now_ns):
+    """-> (eventos oute.quota.unknown, resourceMetrics). Agente `ok`: um ponto por janela de oute.quota.used_pct (%,
+    0–100) e de oute.quota.reset_in_seconds (s), com o atributo oute.quota.window. Leitura de cache (stale) leva a hora
+    da leitura (now − age_s) e o reset contado a partir dela: ponto + reset_in = a hora do reset. `unknown` não
+    emite ponto (zero seria mentira): vai o evento com o motivo"""
+    if moment not in QUOTA_MOMENTS:
+        raise Skip(f"momento de cota inválido: {moment}")
+    events, rms = [], []
+    ts = datetime.fromtimestamp(now_ns // 10**9, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for agent in QUOTA_AGENTS:
+        a = data["agents"].get(agent)
+        if not isinstance(a, dict):
+            continue
+        if a.get("status") != "ok":
+            reason = a.get("reason")
+            reason = reason if isinstance(reason, str) and QUOTA_REASON_RE.match(reason) else "formato"
+            events.append(event("oute.quota.unknown", agent, ts, {"oute.quota.reason": reason, "oute.quota.moment": moment},
+                                scope=f"quota/{agent}", key=f"{moment}/{reason}"))
+            continue
+        age = a.get("age_s")
+        t_ns = now_ns - int(age) * 10**9 if isinstance(age, (int, float)) and not isinstance(age, bool) and age > 0 else now_ns
+        used, reset = [], []
+        for w in QUOTA_WINDOWS:
+            win = (a.get("windows") or {}).get(w)
+            pct = win.get("used_pct") if isinstance(win, dict) else None
+            at = win.get("resets_at") if isinstance(win, dict) else None
+            if isinstance(pct, bool) or not isinstance(pct, (int, float)) or not 0 <= pct <= 100 \
+                    or not isinstance(at, str) or not TS_RE.match(at):
+                continue
+            attrs = kvs({"oute.quota.window": w})
+            used.append({"attributes": attrs, "timeUnixNano": str(t_ns), "asDouble": float(pct)})
+            reset.append({"attributes": attrs, "timeUnixNano": str(t_ns), "asInt": str(max(0, (ns(at) - t_ns) // 10**9))})
+        if used:
+            rms.append({"resource": quota_resource(agent),
+                        "scopeMetrics": [{"scope": {"name": "oute-emit"}, "metrics": [
+                            gauge("oute.quota.used_pct", "%", used), gauge("oute.quota.reset_in_seconds", "s", reset)]}]})
+    return events, rms
+
+
+# ---------------------------------------------------------------- captura do ai-memory (#725)
+DOCTOR_LAST = os.path.join(HOME, ".oute", "doctor", "last.json")
+DOCTOR_AGENTS = ("claude", "codex")
+DOCTOR_BASIS = ("delta", "total")
+
+
+def read_doctor():
+    """o relatório que o `oute-doctor` gravou, ou None (ausente ou fora do formato)"""
+    try:
+        with open(DOCTOR_LAST, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as e:
+        debug(f"oute-doctor: sem relatório ({e})")
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("agents"), list) and whole(data.get("at")) else None
+
+
+def whole(v):
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def cmd_doctor(data):
+    """-> resourceMetrics. Por agente com veredito (não `amostra` nem `indeterminado`): oute.memory.capture.missing_pct
+    (%, 0–100), .local e .captured (as duas contagens comparadas), com o atributo oute.memory.capture.basis (`delta` ou
+    `total`). Do Codex, com a conferência feita: oute.memory.capture.hooks_untrusted (hooks do ai-memory sem trusted_hash).
+    Sem veredito não há ponto (zero seria mentira). A hora do ponto é a da conferência"""
+    t_ns, rms = str(data["at"] * 10**9), []
+    untrusted = (data.get("codex_hooks") or {}).get("untrusted") if isinstance(data.get("codex_hooks"), dict) else None
+    for agent in DOCTOR_AGENTS:
+        row = next((r for r in data["agents"] if isinstance(r, dict) and r.get("agent") == agent), {})
+        pct, metrics = row.get("missing_pct"), []
+        if not isinstance(pct, bool) and isinstance(pct, (int, float)) and 0 <= pct <= 100 \
+                and whole(row.get("local")) and whole(row.get("captured")) and row.get("basis") in DOCTOR_BASIS:
+            attrs = kvs({"oute.memory.capture.basis": row["basis"]})
+            metrics += [gauge("oute.memory.capture.missing_pct", "%",
+                              [{"attributes": attrs, "timeUnixNano": t_ns, "asDouble": float(pct)}]),
+                        gauge("oute.memory.capture.local", "{session}",
+                              [{"attributes": attrs, "timeUnixNano": t_ns, "asInt": str(row["local"])}]),
+                        gauge("oute.memory.capture.captured", "{session}",
+                              [{"attributes": attrs, "timeUnixNano": t_ns, "asInt": str(row["captured"])}])]
+        if agent == "codex" and whole(untrusted):
+            metrics.append(gauge("oute.memory.capture.hooks_untrusted", "{hook}",
+                                 [{"timeUnixNano": t_ns, "asInt": str(untrusted)}]))
+        if metrics:
+            rms.append({"resource": quota_resource(agent),
+                        "scopeMetrics": [{"scope": {"name": "oute-emit"}, "metrics": metrics}]})
+    return rms
+
+
+# ---------------------------------------------------------------- reconciliação (#167)
+def cmd_reconcile(deadline, drained):
+    """na subida: decided de todo .out sem marca em decided/ e com a decisão a partir do corte (o anterior é do
+    backfill). Decisão feita com oute approve enquanto o container estava fora chega assim ao bucket; o host segue
+    sem spool. Mesmo leitor do ao vivo (para na primeira linha em branco) e mesmo id: repetição deduplica"""
+    cut = emit_cut()
+    if cut is None:
+        debug("reconcile: sem corte (~/.oute/emit/since); nada a fazer")
+        return
+    drained = reconcile_rounds(cut, deadline, drained)
+    try:
+        outs = sorted(f[:-4] for f in os.listdir(INBOX) if f.endswith(".out"))
+    except OSError:
+        return
+    events = []
+    for pid in outs:
+        if not ID_RE.match(pid) or os.path.exists(os.path.join(DECIDED, pid)):
+            continue
+        try:
+            ev = canal_decided(pid, os.path.join(INBOX, pid + ".out"))
+        except (Skip, OSError) as e:
+            debug(f"reconcile: {pid}: {e}")
+            continue
+        if int(ev[1]["timeUnixNano"]) >= cut:
+            events.append(ev)
+    for i in range(0, len(events), BACKFILL_CHUNK):
+        chunk = events[i:i + BACKFILL_CHUNK]
+        r = send(chunk, deadline, drained)
+        if r in ("ok", "spool"):
+            mark_decided(chunk)
+        drained = drained and r in ("ok", "bad")  # coletor falhou: o resto vai direto ao spool
+    debug(f"reconcile: {len(events)} decided pendente(s)")
+
+
+# ---------------------------------------------------------------- backfill
+def round_lines(rnd):
+    """linha do tempo da rodada: o log + o que as rodadas antigas só guardavam fora dele (meta, spawned,
+    fechada), reescrito no formato do log para passar pelo mesmo parser. Vale item a item: numa rodada que
+    atravessa o corte, o que já tem linha no log não é repetido. close sem hora (closed antigo) = pulado."""
+    rdir = os.path.join(SWARM, rnd)
+    log = (read_text(os.path.join(rdir, "log")) or "").splitlines()
+    seen = {tuple(ln.split("\t", 1)[0].split(" ")[1:3]) for ln in log}
+    kinds = {k[0] for k in seen if k}
+    lines = []
+    m = meta(rdir)
+    if "abertura" not in kinds and m.get("started"):
+        lines.append(f"{m['started']} abertura {rnd}")
+    for sl in (read_text(os.path.join(rdir, "spawned")) or "").splitlines():
+        p = sl.split()
+        if len(p) >= 4 and ("spawn", p[0]) not in seen:
+            lines.append(f"{p[3]} spawn {p[0]}")
+    lines += log
+    untimed = len({s for s in (read_text(os.path.join(rdir, "closed")) or "").split() if ("close", s) not in seen})
+    fechada = (read_text(os.path.join(rdir, "fechada")) or "").strip()
+    if fechada and "rodada" not in kinds:
+        lines.append(f"{fechada} rodada fechada")
+    return lines, untimed
+
+
+def backfill_collect(keep, need_time=False):
+    """os eventos dos mesmos leitores do ao vivo (log das rodadas, outbox/, outbox/done/, outbox/rejected/, inbox/*.out)
+    cuja hora do fato passa em keep(ns). need_time: o pedido sem `criado:` não tem hora do fato (o leitor usaria a de
+    agora) e fica de fora. -> (eventos, linhas não reconhecidas, close sem hora, rodadas)"""
+    events, skipped, untimed = [], 0, 0
+    rounds = sorted(d for d in os.listdir(SWARM) if ROUND_RE.match(d)) if os.path.isdir(SWARM) else []
+    for rnd in rounds:
+        lines, u = round_lines(rnd)
+        untimed += u
+        seen = {}
+        for ln in lines:
+            if not ln.strip():
+                continue
+            seen[ln] = seen.get(ln, 0) + 1
+            try:
+                ev = swarm_event(rnd, ln, seen[ln])
+            except Skip as e:
+                debug(f"{rnd}: {e}")
+                skipped += 1
+                continue
+            if keep(int(ev[1]["timeUnixNano"])):
+                events.append(ev)
+    pids = set()
+    for d in ("", "done", "rejected"):
+        try:
+            pids |= {f[:-3] for f in os.listdir(os.path.join(OUTBOX, d)) if f.endswith(".sh")}
+        except OSError:
+            pass
+    try:
+        outs = {f[:-4] for f in os.listdir(INBOX) if f.endswith(".out")}
+    except OSError:
+        outs = set()
+
+    def proposed(p):
+        src = proposed_file(p)
+        if need_time and not header(src).get("criado"):
+            raise Skip(f"{p}: pedido sem hora do fato (criado)")
+        return canal_proposed(p, src)
+
+    for pid in sorted(pids | outs):
+        if not ID_RE.match(pid):
+            skipped += 1
+            continue
+        todo = []
+        if pid in pids:
+            todo.append(lambda p=pid: proposed(p))
+        if pid in outs:
+            todo.append(lambda p=pid: canal_decided(p, os.path.join(INBOX, p + ".out")))
+        for mk in todo:
+            try:
+                ev = mk()
+            except (Skip, OSError) as e:
+                debug(f"{pid}: {e}")
+                skipped += 1
+                continue
+            if keep(int(ev[1]["timeUnixNano"])):
+                events.append(ev)
+    for _, rec in events:
+        rec["attributes"].append({"key": "oute.backfill", "value": {"boolValue": True}})
+    return events, skipped, untimed, len(rounds)
+
+
+def cmd_backfill():
+    os.makedirs(EMIT, exist_ok=True)
+    done = os.path.join(EMIT, "backfill.done")
+    if os.path.exists(done):
+        print("oute-emit backfill: já feito neste host (~/.oute/emit/backfill.done); nada a emitir", file=sys.stderr)
+        return []
+    since_f = os.path.join(EMIT, "since")
+    since = (read_text(since_f) or "").strip()
+    if not TS_RE.match(since):  # sem corte (entrypoint antigo): o corte é agora
+        since = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with open(since_f, "w") as f:
+            f.write(since + "\n")
+    cut = ns(since)
+    events, skipped, untimed, nrounds = backfill_collect(lambda t: t < cut)
+    stamp(events)
+    # retomada: a ordem é determinística; backfill.sent guarda quantos já foram aceitos (sem duplicar)
+    sent_f = os.path.join(EMIT, "backfill.sent")
+    sent = int((read_text(sent_f) or "0").strip() or 0)
+    failed = False
+    for i in range(sent, len(events), BACKFILL_CHUNK):
+        if not post(events[i:i + BACKFILL_CHUNK], BACKFILL_TIMEOUT):
+            failed = True
+            break
+        sent = min(i + BACKFILL_CHUNK, len(events))
+        with open(sent_f, "w") as f:
+            f.write(f"{sent}\n")
+    ep = endpoint() or "(sem endpoint no ambiente e no ~/.oute_env)"
+    summary = (f"oute-emit backfill: corte {since}; {sent} de {len(events)} evento(s) emitido(s) "
+               f"({nrounds} rodada(s)); pulados: {skipped} linha(s) não reconhecida(s), "
+               f"{untimed} close(s) sem hora")
+    if failed or (events and not endpoint()):
+        print(f"{summary}\noute-emit backfill: falhou ao mandar a {ep}; rode de novo (retoma de onde parou)",
+              file=sys.stderr)
+        return []
+    with open(done, "w") as f:
+        f.write(datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") + f" {sent}\n")
+    print(summary, file=sys.stderr)
+    return []
+
+
+# ---------------------------------------------------------------- backfill de uma janela (#261)
+WINDOW_USAGE = "uso: oute-emit backfill [--from <ISO> [--to <ISO>] [--dry-run]]  (ISO = 2026-09-30T00:00:00Z)"
+
+
+def parse_window(args):
+    """--from <ISO> [--to <ISO>] [--dry-run] -> (from, to ou None, dry). ValueError com o motivo se não vale"""
+    opts, dry, i = {}, False, 0
+    while i < len(args):
+        a = args[i]
+        k, eq, v = a.partition("=")
+        if a == "--dry-run":
+            dry = True
+        elif k in ("--from", "--to"):
+            if not eq:
+                i += 1
+                v = args[i] if i < len(args) else ""
+            if k in opts:
+                raise ValueError(f"{k} repetido")
+            opts[k] = v
+        else:
+            raise ValueError(f"argumento desconhecido: {a}")
+        i += 1
+    if "--from" not in opts:
+        raise ValueError("falta --from")
+    for k, v in opts.items():
+        try:
+            ns(v)
+        except (Skip, ValueError):
+            raise ValueError(f"{k} fora do formato ISO UTC (2026-09-30T00:00:00Z): {v}") from None
+    frm, to = opts["--from"], opts.get("--to")
+    if to is not None and ns(to) <= ns(frm):
+        raise ValueError(f"--to ({to}) não é depois de --from ({frm})")
+    return frm, to, dry
+
+
+def window_state(frm, to):
+    """arquivo da retomada desta janela: um oute.event.id por linha, os já aceitos. Cada janela tem o seu"""
+    name = re.sub(r"[^0-9A-Za-z]", "", frm) + "_" + (re.sub(r"[^0-9A-Za-z]", "", to) if to else "aberta")
+    return os.path.join(EMIT, "backfill.janela", name)
+
+
+def event_key(rec):
+    return next((a["value"]["stringValue"] for a in rec["attributes"] if a["key"] == "oute.event.id"), "")
+
+
+def cmd_backfill_window(frm, to, dry):
+    """os mesmos leitores sobre [from, to) pela hora do fato; ignora o corte (since) e o backfill.done. Reenvia tudo
+    da janela, inclusive o que já chegou (a ingestão deduplica pelo id, ADR-08 §1); a retomada é por janela: os ids já
+    aceitos ficam em backfill.janela/, e uma nova execução da mesma janela manda só o resto. Resumo em stderr"""
+    lo = ns(frm)
+    hi = ns(to) if to else None
+    events, skipped, untimed, nrounds = backfill_collect(lambda t: t >= lo and (hi is None or t < hi), need_time=True)
+    state = window_state(frm, to)
+    already = {ln for ln in (read_text(state) or "").split("\n") if ln}
+    todo = [e for e in events if event_key(e[1]) not in already]
+    stats = {}
+    for _, rec in events:
+        st = stats.setdefault(rec["eventName"], {"cand": 0, "sent": 0, "skip": 0})
+        st["cand"] += 1
+        st["skip"] += event_key(rec) in already
+    failed = False
+    if not dry and todo:
+        if not endpoint():
+            failed = True
+        else:
+            stamp(todo)
+            os.makedirs(os.path.dirname(state), exist_ok=True)
+            for i in range(0, len(todo), BACKFILL_CHUNK):
+                chunk = todo[i:i + BACKFILL_CHUNK]
+                if not post(chunk, BACKFILL_TIMEOUT):
+                    failed = True
+                    break
+                with open(state, "a") as f:
+                    f.write("".join(event_key(r) + "\n" for _, r in chunk))
+                for _, r in chunk:
+                    stats[r["eventName"]]["sent"] += 1
+    out = [f"oute-emit backfill: janela [{frm}, {to or 'sem fim'}){' (dry-run: nada enviado)' if dry else ''}; "
+           f"{len(events)} candidato(s) em {nrounds} rodada(s) e nos pedidos"]
+    for name in sorted(stats):
+        st = stats[name]
+        out.append(f"  {name}: candidatos {st['cand']}, enviados {st['sent']}, pulados {st['skip']} (já enviados nesta janela)")
+    out.append(f"  não lidos: {skipped} linha(s) não reconhecida(s) ou pedido sem hora, {untimed} close(s) sem hora")
+    if failed:
+        out.append(f"oute-emit backfill: falhou ao mandar a {endpoint() or '(sem endpoint no ambiente e no ~/.oute_env)'}; "
+                   "rode de novo com a mesma janela (retoma de onde parou)")
+    print("\n".join(out), file=sys.stderr)
+
+
+def cmd_run(argv):
+    """`run [--attr k=v]… -- <comando…>`: exec do comando com o ambiente de telemetria. Não volta se o comando existe."""
+    attrs, rest = [], list(argv)
+    while rest and rest[0] == "--attr":
+        if len(rest) < 2 or not ATTR_RE.match(rest[1]):
+            print("oute-emit run: --attr pede k=v (letras, números, ponto, hífen e sublinhado)", file=sys.stderr)
+            return 2
+        attrs.append(rest[1])
+        rest = rest[2:]
+    if not rest or rest[0] != "--" or len(rest) < 2:
+        print("uso: oute-emit run [--attr k=v]… -- <comando…>", file=sys.stderr)
+        return 2
+    cmd, env, fromfile = rest[1:], dict(os.environ), declared(TELEMETRY_KEYS)
+    for k in TELEMETRY_KEYS:
+        v = otel(k) if k in OTEL_KEYS else (os.environ.get(k) or fromfile.get(k))
+        if v:
+            env[k] = v
+    if attrs:
+        env["OTEL_RESOURCE_ATTRIBUTES"] = ",".join(filter(None, [env.get("OTEL_RESOURCE_ATTRIBUTES"), *attrs]))
+    try:
+        os.execvpe(cmd[0], cmd, env)
+    except OSError as e:
+        print(f"oute-emit run: não rodei {cmd[0]}: {type(e).__name__}", file=sys.stderr)
+        return 127
+    return 0
+
+
+def main(argv):
+    deadline = time.monotonic() + TIMEOUT
+    verb = argv[0] if argv else ""
+    if verb in ("-h", "--help", ""):
+        print(__doc__.split("\n\n")[1] if verb else __doc__, file=sys.stderr)
+        return
+    if verb == "run":  # único verbo que não é best-effort: roda o comando de quem chamou e devolve o código dele
+        sys.exit(cmd_run(argv[1:]))
+    valid = {"canal": 2, "swarm": 3, "backfill": 1, "flush": 1, "reconcile": 1, "quota": 2, "doctor": 1}
+    window = None
+    if verb == "backfill" and len(argv) > 1:
+        try:
+            window = parse_window(argv[1:])
+        except ValueError as e:  # o backfill é manual: o erro de uso sai sempre, o rc segue 0
+            print(f"oute-emit backfill: {e}\n{WINDOW_USAGE}", file=sys.stderr)
+            return
+    if verb == "backfill":
+        bad = False
+    elif verb in ("regression", "sidebar"):
+        bad = len(argv) < 2
+    elif verb == "snapshot":
+        bad = False  # zero ids é a lista vazia: a outbox sem pedido
+    elif verb == "task":
+        bad = len(argv) < 3
+    else:
+        bad = valid.get(verb) != len(argv)
+    if bad:
+        debug(f"uso inválido: {' '.join(argv)}")
+        return
+    quota = None
+    if verb == "quota":
+        if argv[1] not in QUOTA_MOMENTS:
+            debug(f"momento de cota inválido: {argv[1]}")
+            return
+        quota = read_quota()
+        if quota is None:
+            return
+        deadline = time.monotonic() + TIMEOUT  # a leitura tem o teto dela; o envio, o de sempre
+    doctor = None
+    if verb == "doctor":
+        doctor = read_doctor()
+        if doctor is None:
+            return
+    drained = drain(deadline)  # toda chamada: primeiro o que ficou para trás
+    if verb == "canal":
+        events = cmd_canal(argv[1])
+        if send(events, deadline, drained) in ("ok", "spool"):
+            mark_decided(events)  # a reconciliação da subida não repete
+    elif verb == "reconcile":
+        cmd_reconcile(deadline, drained)
+    elif verb == "snapshot":
+        events = cmd_snapshot(argv[1:])
+        send(events, deadline, drained)
+    elif verb == "swarm":
+        events = cmd_swarm(argv[1], argv[2])
+        r = send(events, deadline, drained)
+        if r in ("ok", "spool"):
+            mark_round_closed(events)  # a reconciliação não repete
+        cut = emit_cut()
+        if cut is not None:  # #654: rodada fechada no disco sem o evento (marca gravada fora do `oute-swarm close`)
+            reconcile_rounds(cut, deadline, drained and r in ("ok", "bad"))
+    elif verb == "task":
+        send(cmd_task(argv[1], argv[2], argv[3:]), deadline, drained)
+    elif verb == "regression":
+        send(cmd_regression(argv[1:]), deadline, drained)
+    elif verb == "sidebar":
+        send(cmd_sidebar(argv[1:]), deadline, drained)
+    elif verb == "quota":
+        events, rms = cmd_quota(argv[1], quota, time.time_ns())
+        if rms:
+            post_json(metrics_endpoint(), {"resourceMetrics": rms}, deadline - time.monotonic())
+        send(events, deadline, drained)
+    elif verb == "doctor":
+        rms = cmd_doctor(doctor)
+        if rms:
+            post_json(metrics_endpoint(), {"resourceMetrics": rms}, deadline - time.monotonic())
+    elif verb == "backfill":
+        cmd_backfill_window(*window) if window else cmd_backfill()
+
+
+if __name__ == "__main__":
+    try:
+        sys.stdout = open(os.devnull, "w")  # nunca escreve no stdout
+        main(sys.argv[1:])
+    except Exception as e:  # noqa: BLE001 — sempre rc 0
+        debug(str(e))
+    sys.exit(0)

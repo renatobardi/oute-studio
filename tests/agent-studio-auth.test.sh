@@ -112,35 +112,24 @@ check "stderr sem a credencial de marcação"                  bash -c '! grep -
 # ---------------------------------------------------------------- 3. compose: o que cada serviço recebe e a rede
 COMPOSE="$ROOT/docker/compose.yaml"
 nocomment() { grep -v '^ *#'; }
-AGENT="$(compose_service agent | nocomment)"; STUDIO="$(compose_service agent-studio | nocomment)"
-SURREAL="$(compose_service surrealdb | nocomment)"; COL="$(compose_service otel-collector | nocomment)"
-check "compose: os quatro serviços achados"             test -n "$AGENT" -a -n "$STUDIO" -a -n "$SURREAL" -a -n "$COL"
-check "compose: agent sem credencial do agent-studio nem do SurrealDB" bash -c '! grep -qE "AGENT_STUDIO_[A-Z_]*(TOKEN|PASS)|SURREAL" <<<"$0"' "$AGENT"
-check "compose: agent sem env_file"                     bash -c '! grep -q "env_file" <<<"$0"' "$AGENT"
-check "compose: agent só com o secret agent_env"        test "$(awk '/^    secrets:/ {on=1; next} on && /^      - / {print $2; next} on {exit}' <<<"$AGENT")" = agent_env
-check "compose: só o agent monta o agent_env"           test "$(nocomment < "$COMPOSE" | grep -c '^      - agent_env$')" = 1
+STUDIO="$(compose_service agent-studio | nocomment)"; SURREAL="$(compose_service surrealdb | nocomment)"
+check "compose: os dois serviços achados"               test -n "$STUDIO" -a -n "$SURREAL"
 check "compose: services.env não é montado em nenhum serviço" bash -c '! grep -q "services.env" <(grep -v "^ *#" "$0")' "$COMPOSE"
-check "compose: collector com a credencial de ingestão" grep -q 'AGENT_STUDIO_INGEST_TOKEN: \${AGENT_STUDIO_INGEST_TOKEN:-}' <<<"$COL"
-check "compose: collector sem a de leitura e sem a senha" bash -c '! grep -qE "READ_TOKEN|SURREAL" <<<"$0"' "$COL"
-check "compose: agent fora da rede studio"                  bash -c 'grep -q "^      oute:$" <<<"$0" && ! grep -q "studio" <<<"$(sed -n "/^    networks:/,/^    [a-z]/p" <<<"$0")"' "$AGENT"
 check "compose: surrealdb só na rede studio"            grep -qx '    networks: \[studio\]' <<<"$SURREAL"
 check "compose: agent-studio nas redes oute e studio"   grep -qx '    networks: \[oute, studio\]' <<<"$STUDIO"
-check "compose: collector fora da rede studio (oute e llm, #459)" grep -qx '    networks: \[oute, llm\]' <<<"$COL"
 check "compose: rede studio interna"                    bash -c 'sed -n "/^  studio:/,/^  [a-z]/p" "$0" | grep -qx "    internal: true"' "$COMPOSE"
 check "compose: surrealdb sem porta publicada"          bash -c '! grep -qE "^    ports:" <<<"$0"' "$SURREAL"
-# compose resolvido, quando o host tem `docker compose` (o CI de PR não tem a garantia; sem ele, só o texto acima)
+# compose resolvido, quando a máquina tem `docker compose`; sem ele, só o texto acima
 if docker compose version >/dev/null 2>&1; then
-  CFG="$(compose_config agent-studio 2>"$TMP/cfg.err")" || CFG=""
+  CFG="$(compose_config 2>"$TMP/cfg.err")" || CFG=""
   check "compose config: resolve"                       test -n "$CFG"
   check "compose config: surrealdb só na rede studio"   jqe '.services.surrealdb.networks | keys == ["studio"]' <<<"$CFG"
-  check "compose config: agent nas redes oute e memoria, nunca na studio" jqe '.services.agent.networks | keys == ["memoria", "oute"]' <<<"$CFG"
   check "compose config: rede studio interna"           jqe '.networks.studio.internal == true' <<<"$CFG"
-  check "compose config: agent sem credencial de serviço no environment" jqe '.services.agent.environment | keys | map(select(test("AGENT_STUDIO_[A-Z_]*(TOKEN|PASS)|SURREAL"))) == []' <<<"$CFG"
-  # o endereço não é credencial: o agent lê o agent-studio por ele, com a de leitura do agent_env (#259)
-  check "compose config: do agent-studio, o agent só recebe o endereço" jqe '.services.agent.environment | keys | map(select(test("AGENT_STUDIO"))) == ["AGENT_STUDIO_URL"]' <<<"$CFG"
+  check "compose config: a rede oute é a do coletor, já existente" jqe '.networks.oute | .external and .name == "oute-agent_oute"' <<<"$CFG"
   check "compose config: surrealdb sem porta"           jqe '.services.surrealdb.ports == null' <<<"$CFG"
+  check "compose config: sem as pastas dos dados, não resolve" bash -c '! compose_config OUTE_AGENT_STUDIO_DIR= >/dev/null 2>&1'
 else
-  echo "# compose config: pulado (sem docker compose neste host)"
+  echo "# compose config: pulado (sem docker compose nesta máquina)"
 fi
 
 check_end

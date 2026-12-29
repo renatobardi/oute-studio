@@ -154,8 +154,8 @@ check "pedido sem id: 400"                             test "$(code "${C[@]}" "$
 
 # ---------------------------------------------------------------- 4. conferir o script exibido: sha256 e versões
 # pedidos de verdade: oute-propose escreve o arquivo, oute-emit manda os eventos (receptor falso -> agent-studio) e o
-# sha256 é calculado no arquivo como o `oute approve` faz (scripts/oute)
-H="$TMP/home"; BIN="$TMP/bin"; mkdir -p "$H/inbox" "$BIN"; ln -s "$ROOT/docker/oute-emit" "$BIN/oute-emit"
+# sha256 é calculado no arquivo como o `oute approve` faz (scripts/oute-studio)
+H="$TMP/home"; BIN="$TMP/bin"; mkdir -p "$H/inbox" "$BIN"; ln -s "$ROOT/tests/produtores/oute-emit" "$BIN/oute-emit"
 rcv_start "$TMP/rcv"
 # fora de qualquer repositório: numa worktree do oute-task o oute-propose gravaria a linha `# sessao:` e o sha256 não bateria
 real() {
@@ -163,11 +163,11 @@ real() {
   return $?
 }
 approve_sha() { (shasum -a 256 "$1" 2>/dev/null || sha256sum "$1") | cut -c1-12; }
-P6="$(real env OUTE_PROPOSE_AGENT=claude "$ROOT/docker/oute-propose" "Ver disco <b>&" --root <<<$'set -euo pipefail\ndf -h  # é só leitura\n' 2>/dev/null)"
-P7="$(real "$ROOT/docker/oute-propose" "Sem agente" <<<'true' 2>/dev/null)"
+P6="$(real env OUTE_PROPOSE_AGENT=claude "$ROOT/tests/produtores/oute-propose" "Ver disco <b>&" --root <<<$'set -euo pipefail\ndf -h  # é só leitura\n' 2>/dev/null)"
+P7="$(real "$ROOT/tests/produtores/oute-propose" "Sem agente" <<<'true' 2>/dev/null)"
 # pedido de uma worktree de sessão (#735): o oute-propose põe `# sessao:` no arquivo (marca `oute-task` no git-dir do repo)
 SES="$TMP/sessao"; git init -q "$SES" && printf 'slug=735-sha-pedido-sessao\n' > "$SES/.git/oute-task"
-P8="$(cd "$SES" && env -u CLAUDECODE -u CODEX_THREAD_ID PATH="$BIN:$PATH" HOME="$H" OTEL_RESOURCE_ATTRIBUTES="host.name=oute-server,oute.instance=oute-agent" OUTE_PROPOSE_AGENT=claude "$ROOT/docker/oute-propose" "Disco na sessão" --root <<<$'set -euo pipefail\ndf -h  # sessão\n' 2>/dev/null)"
+P8="$(cd "$SES" && env -u CLAUDECODE -u CODEX_THREAD_ID PATH="$BIN:$PATH" HOME="$H" OTEL_RESOURCE_ATTRIBUTES="host.name=oute-server,oute.instance=oute-agent" OUTE_PROPOSE_AGENT=claude "$ROOT/tests/produtores/oute-propose" "Disco na sessão" --root <<<$'set -euo pipefail\ndf -h  # sessão\n' 2>/dev/null)"
 SHA6="$(approve_sha "$H/outbox/$P6.sh")"; SHA7="$(approve_sha "$H/outbox/$P7.sh")"; SHA8="$(approve_sha "$H/outbox/$P8.sh")"
 printf '# id: %s\n# rc: 0\n# como: root\n# aprovado: %s por bardi@oute-server\n# sha256: %s\n# duracao: 2 s\n# saida: 10 bytes\n\nSAIDA\n' "$P6" "$(date -u +%FT%TZ)" "$SHA6" > "$H/inbox/$P6.out"
 printf '# id: %s\n# rc: 126\n# recusado: %s por bardi@oute-server\n# sha256: %s\n\nrecusado\n' "$P7" "$(date -u +%FT%TZ)" "$SHA7" > "$H/inbox/$P7.out"
@@ -177,7 +177,6 @@ rcv_stop
 check "oute-propose e oute-emit de verdade: 3 proposed e 3 decided capturados" test "$(events "$TMP/rcv" | jq -r .name | sort | uniq -c | tr -s ' \n' ' ')" = " 3 oute.canal.decided 3 oute.canal.proposed "
 check "pedido de sessão: o arquivo leva a linha # sessao:" bash -c 'grep -qx "# sessao: 735-sha-pedido-sessao" "$1"' _ "$H/outbox/$P8.sh"
 for f in "$TMP/rcv"/*.json; do post logs "$f" >/dev/null; done
-check "o oute approve segue calculando o sha256 do arquivo do pedido (12 primeiros, até 64 KiB)" bash -c 'grep -q "head -c 65536 \"\$HOME/outbox/\$1.sh\"" "$1" && grep -qF "sha=\"\$( (shasum -a 256 \"\$src\" 2>/dev/null || sha256sum \"\$src\") | cut -c1-12)\"" "$1"' _ "$ROOT/scripts/oute"
 shown() { data | jq -r '.[] | select(has("sha-exibido")) | .["sha-exibido"]'; }
 page "/pedido?id=$P6" > "$TMP/p6.html"
 check "sha256 do script exibido = o que o oute approve imprime" test "$(shown < "$TMP/p6.html")" = "$SHA6"

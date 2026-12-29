@@ -1,9 +1,9 @@
 name: CI
 
-# Só em PR, e não em mudança só de texto: o Actions é pago.
+# Só em PR: o Actions é pago. Sem `paths-ignore`: `testes` é a checagem obrigatória da main, e um PR em que ela não roda
+# fica travado para sempre. Mudança só de texto termina logo depois da busca por segredos.
 on:
   pull_request:
-    paths-ignore: ["docs/**", "README.md"]
 
 permissions:
   contents: read
@@ -13,6 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # O nome deste job é a checagem obrigatória da main. Se mudar aqui, mude em admin/proteger-main.
   testes:
     # ARM, como o servidor
     runs-on: ubuntu-24.04-arm
@@ -21,7 +22,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # a busca por segredos lê o histórico inteiro
+      - name: Segredos no histórico
+        run: bash tests/seguranca.sh segredos
+      - name: Vê se a mudança é só de texto
+        id: mudou
+        run: |
+          set -euo pipefail
+          arquivos="$(git diff --name-only --no-renames HEAD^1 HEAD)"
+          # na dúvida (nada listado), roda tudo
+          if [[ -z "$arquivos" ]] || grep -qvE '^(docs/|README\.md$)' <<<"$arquivos"; then echo codigo=true; else echo codigo=false; fi | tee -a "$GITHUB_OUTPUT"
       - name: Monta a imagem e confere que ela sobe
+        if: steps.mudou.outputs.codigo != 'false'
         run: bash tests/imagem.sh
+      - name: Vulnerabilidades na imagem
+        if: steps.mudou.outputs.codigo != 'false'
+        run: bash tests/seguranca.sh imagem
       - name: Testes
+        if: steps.mudou.outputs.codigo != 'false'
         run: bash tests/run-all.sh

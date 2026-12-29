@@ -1,0 +1,30 @@
+# Atualização de dependência por PR, toda segunda, uma por grupo para gastar pouco Actions. Sem merge automático.
+# Correção de segurança não espera a segunda: com os alertas ligados (admin/proteger-main), abre PR assim que o aviso sai.
+# O que muda a imagem chega ao servidor: antes do merge, suba o VERSAO e escreva no CHANGELOG.md, no mesmo PR.
+# De fora, por não serem lidos daqui: o SurrealDB do docker/compose.yaml (imagem escrita com variável) e as duas
+# ferramentas de tests/seguranca.sh.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /docker/agent-studio
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    commit-message: { prefix: "chore(deps)" }
+    groups:
+      python-menores:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /docker
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    commit-message: { prefix: "chore(deps)" }
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    commit-message: { prefix: "ci(deps)" }
+    groups:
+      actions:
+        patterns: ["*"]

@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Liga as travas do oute-studio no GitHub e lê tudo de volta. Roda no MacBook, com o `gh` logado na sua conta.
+# Pode repetir: o que já está certo fica igual. Vale para você também: ninguém passa por cima da regra.
+#   - main: só por PR, com o check `testes` verde, sem push forçado e sem apagar (a mesma regra do oute-kit)
+#   - Dependabot: avisa de vulnerabilidade e abre o PR da correção
+#   - Actions: o token nasce só com leitura e não aprova PR
+# Fora, porque o GitHub só oferece em repositório público ou plano de empresa: a busca de segredos dele. Quem procura é o CI.
+# Para desfazer a regra: Settings > Rules > Rulesets.
+set -euo pipefail
+
+principal() {
+  local r=repos/renatobardi/oute-studio nome="main: só por PR" id visto falhas=0
+  id="$(gh api "$r/rulesets?per_page=100" --jq ".[] | select(.name == \"$nome\") | .id" </dev/null)"
+  gh api -X "$([[ -n "$id" ]] && echo PUT || echo POST)" "$r/rulesets${id:+/$id}" --input - >/dev/null <<J || falhas=1
+{"name": "$nome", "target": "branch", "enforcement": "active", "bypass_actors": [],
+ "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+ "rules": [{"type": "deletion"}, {"type": "non_fast_forward"},
+  {"type": "pull_request", "parameters": {"required_approving_review_count": 0, "dismiss_stale_reviews_on_push": false,
+   "require_code_owner_review": false, "require_last_push_approval": false, "required_review_thread_resolution": false}},
+  {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": false,
+   "required_status_checks": [{"context": "testes", "integration_id": 15368}]}}]}
+J
+  gh api -X PUT "$r/vulnerability-alerts" >/dev/null </dev/null || falhas=1
+  gh api -X PUT "$r/automated-security-fixes" >/dev/null </dev/null || falhas=1
+  gh api -X PUT "$r/actions/permissions/workflow" -f default_workflow_permissions=read \
+    -F can_approve_pull_request_reviews=false >/dev/null </dev/null || falhas=1
+
+  # o que vale é o que o GitHub guardou
+  confere() {   # <o que é> <esperado> <visto>
+    if [[ "$3" == "$2" ]]; then echo "ok     $1"; else echo "FALTA  $1 (o GitHub respondeu: ${3:-nada})"; falhas=1; fi
+  }
+  visto="$(gh api "$r/rules/branches/main" --jq '[.[].type] | sort | join(" ")' </dev/null)" || visto=""
+  confere "main só por PR, sem push forçado e sem apagar" "deletion non_fast_forward pull_request required_status_checks" "$visto"
+  visto="$(gh api "$r/rules/branches/main" --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | join(" ")' </dev/null)" || visto=""
+  confere "check obrigatório: testes" testes "$visto"
+  visto="$(gh api "$r/rulesets?per_page=100" --jq "[.[] | select(.name == \"$nome\") | .id] | join(\" \")" </dev/null)" || visto=""
+  visto="$(gh api "$r/rulesets/$visto" --jq '"\(.enforcement) \(.bypass_actors | length)"' </dev/null)" || visto=""
+  confere "regra ativa, sem exceção para ninguém" "active 0" "$visto"
+  if gh api "$r/vulnerability-alerts" >/dev/null 2>&1 </dev/null; then visto=ligado; else visto=desligado; fi
+  confere "alertas do Dependabot" ligado "$visto"
+  visto="$(gh api "$r/automated-security-fixes" --jq .enabled </dev/null)" || visto=""
+  confere "correção de segurança por PR" true "$visto"
+  visto="$(gh api "$r/actions/permissions/workflow" --jq '"\(.default_workflow_permissions) \(.can_approve_pull_request_reviews)"' </dev/null)" || visto=""
+  confere "token do Actions só leitura, sem aprovar PR" "read false" "$visto"
+  if [[ $falhas == 0 ]]; then echo "Tudo ligado."; else echo "Algo falhou: veja acima. Pode rodar de novo."; fi
+  return "$falhas"
+}
+principal

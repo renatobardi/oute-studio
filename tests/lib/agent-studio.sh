@@ -110,3 +110,10 @@ studio_page() {
   return $?
 }
 export -f studio_page
+# config_um_host <arquivo>: a config do repositório só com o oute-server como máquina 24x7. Os testes não mandam dado do
+# oute-mini, e ele viraria um alerta "host sem dado" a mais.
+config_um_host() {
+  local saida="$1"
+  sed 's/^always_on_hosts = .*/always_on_hosts = ["oute-server"]/' "$STUDIO_ROOT/config/agent-studio/config.toml" > "$saida"
+  return $?
+}

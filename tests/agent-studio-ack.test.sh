@@ -14,6 +14,7 @@ TMP="$(mktemp -d)"
 guarda_start "$TMP/guarda"
 rcv_stop   # sem receptor neste arquivo: porta fechada, nenhum evento alcança o coletor (a guarda, sem receptor, não vê nada, #815)
 . "$ROOT/tests/lib/agent-studio.sh"
+config_um_host "$TMP/config-um-host.toml"
 trap 'guarda_stop; studio_stop; rm -rf "${TMP:?}"' EXIT
 studio_init
 . "$ROOT/tests/lib/surreal.sh"
@@ -59,7 +60,7 @@ from agent_studio.auth import Auth
 a = Auth(sys.argv[1], sys.argv[2], sys.argv[3])
 print(a.cookie_value, a.mark_cookie_value, a.mark_csrf)' "$STUDIO_TOKEN" "$READ_T" "$MARK_T")
 
-SENV=(AGENT_STUDIO_SURREAL_URL="$SURREAL_URL" AGENT_STUDIO_SURREAL_PASS="$SURREAL_TEST_PASS" AGENT_STUDIO_CONFIG="$ROOT/config/agent-studio/config.toml"
+SENV=(AGENT_STUDIO_SURREAL_URL="$SURREAL_URL" AGENT_STUDIO_SURREAL_PASS="$SURREAL_TEST_PASS" AGENT_STUDIO_CONFIG="$TMP/config-um-host.toml"
       AGENT_STUDIO_READ_TOKEN="$READ_T")
 sr() { local q="$1"; surreal_q "$q"; return $?; }
 RC_="Cookie: agent_studio=$COOKIE_R"; MC_="Cookie: agent_studio=$COOKIE_R; agent_studio_mark=$COOKIE_M"
@@ -269,7 +270,7 @@ tela m8.html
 check "a rodada parada sai da faixa: nenhum alerta aberto, dois vistos" jqe '.alertas == [] and .vistos == 2' <<<"$(faixa m8.html)"
 studio_stop
 # sem SurrealDB configurado a tela não lê as marcas: tudo na faixa, sem botão e sem o aviso de falha
-studio_start "$TMP/s" AGENT_STUDIO_CONFIG="$ROOT/config/agent-studio/config.toml" AGENT_STUDIO_READ_TOKEN="$READ_T" AGENT_STUDIO_MARK_TOKEN="$MARK_T" || { cat "$TMP/s/stderr"; die "agent-studio (sem SurrealDB) não subiu"; }
+studio_start "$TMP/s" AGENT_STUDIO_CONFIG="$TMP/config-um-host.toml" AGENT_STUDIO_READ_TOKEN="$READ_T" AGENT_STUDIO_MARK_TOKEN="$MARK_T" || { cat "$TMP/s/stderr"; die "agent-studio (sem SurrealDB) não subiu"; }
 tela m9.html
 check "sem SurrealDB configurado: os itens ficam todos na faixa, sem formulário, sem vistos e sem aviso" jqe '.alertas == ["queue", "round_stalled"] and .vistos == 0 and .formularios == 0 and .indisponivel == 0 and .entrar == 0' <<<"$(faixa m9.html)"
 studio_stop

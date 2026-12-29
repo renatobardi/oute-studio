@@ -9,5 +9,6 @@ O agent-studio passa a ter repositório, imagem e comando próprios. As telas e 
 - Imagem só com o studio.
 - `oute-studio`: sobe, para, copia, reenvia do bucket e remonta o estado. Antes de subir, confere segredos, pastas, banco e rede, e recusa se o studio do oute-agent ainda estiver na máquina.
 - As pastas dos dados são obrigatórias. Sem elas, o Docker criaria um banco vazio no lugar do histórico.
+- O oute-mini entra nas máquinas 24x7, como já está no servidor por edição à mão.
 
 **No servidor:** ainda não instalada.

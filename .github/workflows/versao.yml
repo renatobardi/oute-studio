@@ -33,6 +33,7 @@ jobs:
           awk -v v="$v" '/^## / { dentro = ($2 == v); next } dentro' CHANGELOG.md >nota.md
           [[ -s nota.md ]] || { echo "::error::o CHANGELOG.md não tem a seção $v"; exit 1; }
           bash tests/imagem.sh
+          bash tests/seguranca.sh imagem
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "ghcr.io/renatobardi/oute-studio:$v"
           docker logout ghcr.io

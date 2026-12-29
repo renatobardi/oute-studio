@@ -10,6 +10,7 @@ Saiu do [oute-agent](https://github.com/renatobardi/oute-agent) em 29/12/2026, c
 - `docker/compose.yaml` e `docker/Dockerfile`: os dois serviços e a imagem.
 - `config/agent-studio/config.toml`: preços, limites e máquinas 24x7. `config/select/models.toml`: os modelos cujo preço é conferido.
 - `scripts/oute-studio`: o comando do servidor.
+- `admin/proteger-main`: liga as travas do repositório no GitHub e confere. Roda no MacBook.
 - `CONTEXT.md`: o que cada palavra quer dizer aqui.
 - `docs/adr/0008-agent-studio.md`: as decisões. `docs/studio-banco.md`: como ler o banco. `docs/troca.md`: como tirar o studio do oute-agent, e como voltar.
 

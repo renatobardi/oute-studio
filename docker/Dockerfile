@@ -6,10 +6,11 @@ ENV TZ=America/Sao_Paulo PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CAC
 # 10001: o dono das pastas de dados no servidor
 RUN groupadd -g 10001 oute && useradd -M -u 10001 -g 10001 -s /usr/sbin/nologin oute \
     && mkdir -p /data/agent-studio && chown 10001:10001 /data/agent-studio
-# só wheels: nenhum setup.py roda na montagem
+# só wheels: nenhum setup.py roda na montagem. O pip sai no fim: só serve aqui
 COPY docker/agent-studio/requirements.txt /opt/agent-studio/requirements.txt
-RUN python -m venv /opt/agent-studio/venv \
-    && /opt/agent-studio/venv/bin/pip install -q --only-binary :all: --require-hashes -r /opt/agent-studio/requirements.txt
+RUN python -m venv --without-pip /opt/agent-studio/venv \
+    && pip --python /opt/agent-studio/venv/bin/python install -q --only-binary :all: --require-hashes -r /opt/agent-studio/requirements.txt \
+    && pip uninstall -q -y --root-user-action=ignore pip
 COPY docker/agent-studio/agent_studio /opt/agent-studio/app/agent_studio
 LABEL org.opencontainers.image.source=https://github.com/renatobardi/oute-studio
 ENV PYTHONPATH=/opt/agent-studio/app

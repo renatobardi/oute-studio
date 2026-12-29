@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # Só o agent-studio: Python, as bibliotecas fixadas por hash e o código. Os caminhos são os mesmos de quando ele morava
 # na imagem do oute-agent, para os comandos de cópia, replay e leitura não mudarem.
-FROM python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0
+FROM python:3.15-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 ENV TZ=America/Sao_Paulo PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 # 10001: o dono das pastas de dados no servidor
 RUN groupadd -g 10001 oute && useradd -M -u 10001 -g 10001 -s /usr/sbin/nologin oute \

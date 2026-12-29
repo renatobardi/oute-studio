@@ -1,0 +1,72 @@
+{# Partes das telas de máquinas: medidor, tabela do que roda agora e linha do tempo. SVG gerado no servidor, sem JS e sem estilo na tag. #}
+{% macro medidor(nome, frac, texto, alto=false) %}
+<div class="medidor{% if alto %} alto{% endif %}" data-medida="{{ nome }}" data-frac="{{ '' if frac is none else '%.4f'|format(frac) }}">
+  <span class="medidor-nome">{{ nome }}</span><span class="medidor-valor">{{ texto }}</span>
+  <svg class="medidor-svg" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect class="trilho" width="100" height="6"/>{% if frac %}<rect class="cheio" width="{{ '%.2f'|format(frac * 100) }}" height="6"/>{% endif %}</svg>
+</div>
+{% endmacro %}
+
+{% macro medidores(s) %}
+{{ medidor("Processador", s.cpu, s.cpu|pct) }}
+{{ medidor("Memória", s.mem, "—" if s.mem is none else s.mem_used|gb ~ " de " ~ s.mem_total|gb, "mem" in s.attention) }}
+{{ medidor("Swap", s.swap, "—" if s.swap_used is none else ("0" if not s.swap_used else s.swap_used|gb ~ " de " ~ s.swap_total|gb), "swap" in s.attention) }}
+{{ medidor("Disco", s.disk, "—" if s.disk is none else s.disk|pct ~ " de " ~ s.disk_total|gb, "disk" in s.attention) }}
+{% endmacro %}
+
+{# média (linha) e pico (fundo) de uma medida ao longo do período #}
+{% macro medida(c, largura) %}
+<svg class="medida-svg" viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" data-grafico="{{ c.key }}" data-pontos="{{ c.points|length }}" data-pico="{{ c.peak }}" aria-label="{{ c.title }} no período">
+  <line class="grade tracejada" x1="0" x2="1000" y1="0" y2="0"/><line class="grade tracejada" x1="0" x2="1000" y1="50" y2="50"/><line class="grade" x1="0" x2="1000" y1="100" y2="100"/>
+  {% for p in c.points %}<rect class="pico" x="{{ '%.1f'|format(p.x * 1000 - largura / 2) }}" y="{{ '%.1f'|format(100 - [p.peak / c.top, 1]|min * 100) }}" width="{{ '%.1f'|format(largura + 0.3) }}" height="{{ '%.1f'|format([p.peak / c.top, 1]|min * 100) }}"/>{% endfor %}
+  <path class="linha" d="{{ c.avg_path }}"/>
+  {% for p in c.points %}<g class="ponto"><rect class="alvo" x="{{ '%.1f'|format(p.x * 1000 - largura / 2) }}" y="0" width="{{ '%.1f'|format(largura) }}" height="100"/><line class="guia" x1="{{ '%.1f'|format(p.x * 1000) }}" x2="{{ '%.1f'|format(p.x * 1000) }}" y1="0" y2="100"/><title>{{ p.at_ns|ts }} · média {{ p.avg|pct if c.key == "cpu" else p.avg|gb }} · pico {{ p.peak|pct if c.key == "cpu" else p.peak|gb }}</title></g>{% endfor %}
+</svg>
+{% endmacro %}
+
+{% macro sessoes(n) %}{{ n|num }} {{ "sessão" if n == 1 else "sessões" }}{% endmacro %}
+
+{# a largura de cada ponto em minutos, horas ou dias #}
+{% macro passo(s) %}{% if s < 5400 %}{{ (s / 60)|round|int }} min{% elif s < 172800 %}{{ (s / 3600)|round|int }} h{% else %}{{ (s / 86400)|round|int }} dias{% endif %}{% endmacro %}
+
+{# `com_maquina` = a coluna da máquina, só na tela de todas #}
+{% macro agora(working, total, com_maquina=true) %}
+{% if not working %}<p class="nota" data-vazio>Nenhuma sessão com atividade nos últimos 15 minutos.</p>
+{% else %}
+<div class="rolagem">
+<table class="compacta empilha">
+  <thead><tr><th>Conversa</th>{% if com_maquina %}<th>Máquina</th>{% endif %}<th>Repositório</th><th>Rodada</th><th>Agente</th><th class="n">Último sinal</th></tr></thead>
+  <tbody>
+  {% for w in working %}
+  <tr data-conversa="{{ w.id }}" data-maquina="{{ w.host or '' }}">
+    <td class="prim"><a href="{{ com_custo("/conversa?id=" ~ (w.id|urlencode)) }}">{{ w.id|nome }}</a></td>
+    {% if com_maquina %}<td>{{ w.machine or "—" }}</td>{% endif %}
+    <td class="sec">{{ w.repo or "—" }}</td>
+    <td class="sec">{% if w.round %}<a href="{{ com_custo("/rodada?id=" ~ (w.round|urlencode)) }}">{{ w.round }}</a>{% else %}—{% endif %}</td>
+    <td class="sec">{{ w.agent or "—" }}</td>
+    <td class="n">há {{ w.idle_ns|dur }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if total > working|length %}<p class="nota">Mostrando as {{ working|length }} mais recentes de {{ total|num }}.</p>{% endif %}
+{% endif %}
+{% endmacro %}
+
+{% macro linha_do_tempo(lanes, com_nome=true) %}
+{% if not lanes.rows %}<p class="nota" data-vazio>Nenhum dado nesse período.</p>
+{% else %}
+<div class="faixas">
+  {% for r in lanes.rows %}
+  <span class="faixas-nome">{{ r.name if com_nome else "Ligada e em uso" }}</span>
+  <svg class="faixas-svg" viewBox="0 0 1000 20" preserveAspectRatio="none" role="img" data-maquina="{{ r.host }}" data-ligada="{{ r.on|length }}" data-trabalho="{{ r.work|length }}" aria-label="{{ r.name }}: quando esteve ligada e quando houve agente trabalhando">
+    <rect class="trilho" width="1000" height="20"/>
+    {% for s in r.on %}<rect class="ligada" x="{{ '%.1f'|format(s.x * 1000) }}" y="0" width="{{ '%.1f'|format(s.w * 1000) }}" height="20"><title>ligada · {{ s.from_ns|ts }} a {{ s.to_ns|ts }}</title></rect>{% endfor %}
+    {% for s in r.work %}<rect class="trabalho" x="{{ '%.1f'|format(s.x * 1000) }}" y="4" width="{{ '%.1f'|format(s.w * 1000) }}" height="12"><title>agente trabalhando · {{ s.from_ns|ts }} a {{ s.to_ns|ts }}</title></rect>{% endfor %}
+  </svg>
+  {% endfor %}
+  <span></span><div class="eixo-x">{% for t in lanes.ticks %}<span>{{ t }}</span>{% endfor %}</div>
+</div>
+<p class="faixas-legenda"><span><i class="cor ligada"></i>ligada</span><span><i class="cor trabalho"></i>agente trabalhando</span></p>
+{% endif %}
+{% endmacro %}

@@ -19,7 +19,7 @@ import duckdb
 if importlib.util.find_spec("pandas") is None:
     sys.modules["pandas"] = None
 
-from . import (acks as acks_mod, alerts as alerts_mod, conversations as conv_mod, cost as cost_mod, dashboard as dash_mod, decisions as decisions_mod, marks as marks_mod, planos as planos_mod, prices as prices_mod, proposals as prop_mod,
+from . import (acks as acks_mod, alerts as alerts_mod, conversations as conv_mod, cost as cost_mod, dashboard as dash_mod, decisions as decisions_mod, maquinas as maquinas_mod, marks as marks_mod, planos as planos_mod, prices as prices_mod, proposals as prop_mod,
                phase as phase_mod, repo as repo_mod, repo_infer, sessions as sess_mod, tools as tools_mod, tray as tray_mod, tz as tz_mod, usage as usage_mod)
 
 # (coluna, tipo) de cada tabela; `time`/`received_at` são derivadas dos *_unix_nano na gravação
@@ -152,7 +152,7 @@ def _sql(table, cols):
 
 
 # todo SQL montado uma vez, só com os nomes deste módulo; os valores vão sempre em parâmetros
-SQL = {table: _sql(table, cols) for table, cols in TABLES.items()}
+SQL = {table: _sql(table, cols) for table, cols in {**TABLES, maquinas_mod.TABLE: maquinas_mod.COLUMNS}.items()}
 
 
 def migrate(con):
@@ -528,6 +528,19 @@ class Store:
     def session(self, task_id, prices, paid=False, tz=tz_mod.UTC):
         with self.lock:
             return sess_mod.detail(self.con, task_id, prices, paid=paid, tz=tz)
+
+    # máquinas: fora da trava do escritor, porque a tela se atualiza sozinha
+    def machines(self, at_ns, cfg, names):
+        return self._cached(("machines",), lambda: self.read_free(lambda con: maquinas_mod.now(con, at_ns, cfg, names), "machines"))
+
+    def machine(self, host, at_ns, cfg, names):
+        return self.read_free(lambda con: maquinas_mod.one(con, host, at_ns, cfg, names), "machines")
+
+    def machine_history(self, host, from_ns, to_ns, tz=tz_mod.UTC):
+        return self.read_free(lambda con: maquinas_mod.history(con, host, from_ns, to_ns, tz), "machines")
+
+    def machine_lanes(self, from_ns, to_ns, tz, names, host=None):
+        return self.read_free(lambda con: maquinas_mod.lanes(con, from_ns, to_ns, tz, names, host), "machines")
 
     # leitura da página do pedido (#208), sob a mesma trava
     def proposal(self, proposal_id):

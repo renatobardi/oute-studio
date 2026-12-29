@@ -2,6 +2,18 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
+## 1.1.0 (29/12/2026)
+
+O studio passa a mostrar as máquinas: o que cada uma está fazendo agora e como ela esteve.
+
+- Menu **Máquinas**: todas juntas em `/maquinas` e cada uma em `/maquina?id=`. O que é de agora se atualiza sozinho a cada 15 segundos.
+- Processador, memória, swap e disco, com a média e o pico, na mesma linha do tempo do trabalho dos agentes.
+- As medidas que o coletor manda (`service.name = oute-maquina`) têm tabela própria, `machine_samples`: uma linha por leitura. Nada é apagado: quatro máquinas somam perto de 350 MB por ano, e um ano inteiro abre em menos de 100 ms.
+- O nome de cada máquina nas telas fica em `[machine_names]`, no `config.toml`.
+- Falta ligar o envio: o coletor do oute-kit ainda manda as medidas só para o bucket. Até lá, as máquinas aparecem como "sem medidas".
+
+**No servidor:** ainda não instalada.
+
 ## 1.0.1 (29/12/2026)
 
 As travas do repositório. O studio em si não muda.

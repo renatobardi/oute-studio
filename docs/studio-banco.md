@@ -11,6 +11,8 @@ fuso dá a janela errada.
   `docker/compose.yaml`). No host, a pasta é `OUTE_AGENT_STUDIO_DIR` (no `.env`).
 - Python: `/opt/agent-studio/venv/bin/python`, o venv da imagem, que tem o `duckdb`. Não use o `python3` do sistema.
 
+As medidas das máquinas ficam na `machine_samples` (uma linha por leitura, a cada 30 s): `cpu` é fração de 0 a 1, memória, swap e disco são bytes.
+
 ## Janela pelo tempo do fato
 
 - Filtre pela coluna `time_unix_nano` (inteiro, nanossegundos desde 1970), não pela coluna `time` (com fuso). É a hora

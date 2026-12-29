@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% set nav = "maquinas" %}
+{% set detail = true %}
+{% set back = "/maquinas" %}
+{% set crumbs = [("Máquinas", "/maquinas"), (m.name, none)] %}
+{% from "_macros.html" import filter, tile with context %}
+{% from "_graficos_maquinas.html" import medidores, medida, agora, linha_do_tempo, passo with context %}
+{# Uma máquina por dentro: agora, os quatro gráficos e o trabalho na mesma linha do tempo. Só leitura. #}
+{% block title %}{{ m.name }} · Agent Studio{% endblock %}
+{% block main %}
+<div class="pagina">
+{% if loading_target is none %}<div class="pagina-topo"><h1>Máquina <code>{{ m.host }}</code></h1></div>{% endif %}
+{% call fragment("resumo") %}
+<section class="vivo" id="resumo" data-maquina="{{ m.host }}" data-estado="{{ m.state }}" hx-get="{{ live("resumo") }}" hx-trigger="every 15s" hx-swap="outerHTML">
+  <p class="nota">{% if m.last_ns is none %}Nenhum dado até agora.{% else %}Último dado há {{ m.idle_ns|dur }}{% if m.state == "off" %}: desligada, ou sem conexão{% elif m.state == "unmeasured" %}: só dos agentes, ainda sem medida da máquina{% endif %}.{% endif %} Lido em {{ at_ns|ts }}, a cada 15 segundos.</p>
+  <div class="tiles">
+    {% call tile("Sessões com atividade", "message-square") %}{{ m.working|num }}{% endcall %}
+    {% call tile("Memória disponível", "database") %}{% if m.sample and m.sample.mem is not none %}{{ (m.sample.mem_total - m.sample.mem_used)|gb }}{% else %}—{% endif %}{% endcall %}
+    {% call tile("Fila do processador", "activity") %}{% if m.sample and m.sample.load1 is not none %}{{ ("%.1f"|format(m.sample.load1))|replace(".", ",") }}{% if m.sample.cores %} <small>em {{ m.sample.cores }} núcleos</small>{% endif %}{% else %}—{% endif %}{% endcall %}
+    {% call tile("Ligada há", "timer") %}{% if m.sample and m.sample.uptime_s is not none %}{% set h = (m.sample.uptime_s // 3600)|int %}{{ (h // 24)|string ~ " d " ~ (h % 24)|string ~ " h" if h >= 24 else (m.sample.uptime_s * 1000000000)|dur }}{% else %}—{% endif %}{% endcall %}
+  </div>
+  {% if m.sample %}<div class="cartao bloco medidores-largos">{{ medidores(m.sample) }}</div>{% endif %}
+</section>
+{% endcall %}
+
+{% call fragment("graficos") %}
+<section class="cartao bloco" id="graficos" data-leituras="{{ hist.samples }}">
+  <div class="grafico-topo"><h2>Máquina e trabalho na mesma linha do tempo</h2><span class="nota">linha = média · fundo = pico · cada ponto vale {{ passo(hist.step_s) }}</span></div>
+  {{ filter("/maquina", windows, hours, range, custo_ctl=false, hidden=[("id", m.host)]) }}
+  <p class="nota janela" data-janela>{{ from_ns|ts }} a {{ to_ns|ts }} · {{ tzl() }}</p>
+  <div class="medidas">
+  {% for c in hist.charts %}
+  <div class="medida-nome"><span>{{ c.title }}</span>{% if c.points %}<strong>{{ c.peak|pct if c.key == "cpu" else c.peak|gb }}</strong><span class="fino">pico · escala até {{ c.top|pct if c.key == "cpu" else c.top|gb }}</span>{% endif %}</div>
+  {% if c.points %}
+  {{ medida(c, hist.width) }}
+  {% else %}<p class="nota sem-medida" data-grafico="{{ c.key }}" data-pontos="0">Sem medida nesse período.</p>{% endif %}
+  {% endfor %}
+  </div>
+  {{ linha_do_tempo(lanes, false) }}
+</section>
+{% endcall %}
+
+{% call fragment("agora") %}
+<section class="cartao bloco" id="agora" data-total="{{ working_total }}" hx-get="{{ live("agora") }}" hx-trigger="every 15s" hx-swap="outerHTML">
+  <div class="grafico-topo"><h2>Rodando agora</h2><span class="nota">atividade nos últimos 15 minutos</span></div>
+  {{ agora(working, working_total, false) }}
+</section>
+{% endcall %}
+</div>
+{% endblock %}

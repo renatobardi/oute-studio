@@ -28,6 +28,7 @@ class Config:
     errors: list = field(default_factory=list)
     tz: object = tz_mod.UTC                        # `ZoneInfo` de exibição (`timezone` do config.toml, #415); padrão UTC
     warnings: list = field(default_factory=list)   # avisos que só vão ao log (fuso ausente), fora de `errors` da API
+    machine_names: dict = field(default_factory=dict)  # {host: nome na tela} do `[machine_names]`; sem ele, o nome do host
     plans: list = field(default_factory=list)      # [(assinatura, plano, valor, início)] do `[[plans]]`: a semente do cadastro de planos (#746)
 
 
@@ -43,12 +44,25 @@ def load(path=None):
     alerts, errors = AlertConfig.parse(data.get("alerts", {}))
     zone, warnings = _timezone(data, errors)
     plans = planos_mod.parse_seed(data.get("plans"), errors)
+    machines = _machine_names(data, errors)
     raw = data.get("prices", {})
     if not isinstance(raw, dict):
-        return Config(alerts=alerts, errors=["[prices] não é tabela", *errors], tz=zone, warnings=warnings, plans=plans)
+        return Config(alerts=alerts, errors=["[prices] não é tabela", *errors], tz=zone, warnings=warnings, plans=plans, machine_names=machines)
     prices, fixed = _prices(raw, errors)
     return Config(prices=PriceTable(prices), seed={str(m).lower(): p for m, p in prices.items()},
-                  fixed=frozenset(fixed), alerts=alerts, errors=errors, tz=zone, warnings=warnings, plans=plans)
+                  fixed=frozenset(fixed), alerts=alerts, errors=errors, tz=zone, warnings=warnings, plans=plans,
+                  machine_names=machines)
+
+
+def _machine_names(data, errors):
+    """`[machine_names]`: host -> nome na tela. Entrada que não é texto vai em `errors` e fica de fora."""
+    raw = data.get("machine_names", {})
+    if not isinstance(raw, dict):
+        errors.append("[machine_names] não é tabela")
+        return {}
+    bad = [h for h, n in raw.items() if not isinstance(n, str) or not n.strip()]
+    errors.extend(f"nome inválido para a máquina {h}" for h in bad)
+    return {h: n.strip() for h, n in raw.items() if h not in bad}
 
 
 def _timezone(data, errors):

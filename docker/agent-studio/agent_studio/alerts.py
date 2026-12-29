@@ -276,7 +276,7 @@ FACT, RECEIVED = "time_unix_nano", "received_unix_nano"
 
 
 def last_data(con, lo, at, by=FACT):
-    """{host: (hora do último registro, sinal)} de todo host com dado em [lo, at] (logs, spans e métricas), pela
+    """{host: (hora do último registro, sinal)} de todo host com dado em [lo, at] (logs, spans, métricas e medidas da máquina), pela
     hora do fato ou, com `by=RECEIVED`, pela de chegada. Só a janela lida (`lookback_hours`): a consulta não varre
     o banco inteiro; host sem nada nela fica de fora."""
     if by not in (FACT, RECEIVED):
@@ -289,7 +289,9 @@ def last_data(con, lo, at, by=FACT):
            WHERE {by} BETWEEN ? AND ? GROUP BY ALL
           UNION ALL SELECT host_name, max({by}), 'metrics' FROM metrics
            WHERE {by} BETWEEN ? AND ? GROUP BY ALL
-        ) WHERE host IS NOT NULL GROUP BY host""", [lo, at] * 3)
+          UNION ALL SELECT host_name, max({by}), 'metrics' FROM machine_samples
+           WHERE {by} BETWEEN ? AND ? GROUP BY ALL
+        ) WHERE host IS NOT NULL GROUP BY host""", [lo, at] * 4)
     return {r["host"]: (r["t"], r["signal"]) for r in rows}
 
 

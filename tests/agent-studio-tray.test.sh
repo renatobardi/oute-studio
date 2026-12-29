@@ -2,7 +2,7 @@
 # Testes do `GET /v1/tray` do agent-studio (#205, ADR-08 §10): o contrato da resposta que o tray no Mac (#158) lê a
 # cada 15 s. Máquinas (pela hora de chegada), pedidos pendentes do SurrealDB com o link do "ver script", custo de hoje
 # (total e por agente, estimado marcado), erros na última hora por host × agente, alertas (com title e text prontos, #344)
-# e os contadores da barra, e a fixture do app (tray/Tests/Fixtures) com as mesmas chaves e tipos da resposta real.
+# e os contadores da barra, e a fixture do app (tests/fixtures/tray) com as mesmas chaves e tipos da resposta real.
 # O DuckDB e o SurrealDB de exemplo nascem pela ingestão de verdade (POST /v1/traces, /v1/logs e /v1/metrics), com as
 # horas em volta de agora; o custo e os alertas são conferidos contra o `/v1/usage` e o `/v1/alerts` (mesma regra).
 # Mais a lógica direto em Python (host parado, outro dia, limite de pedidos), o SurrealDB fora e o tempo de resposta
@@ -14,6 +14,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 . "$ROOT/tests/lib/check.sh"
 . "$ROOT/tests/lib/agent-studio.sh"
+config_um_host "$TMP/config-um-host.toml"
 trap 'studio_stop; rm -rf "${TMP:?}"' EXIT
 studio_init
 . "$ROOT/tests/lib/surreal.sh"
@@ -250,7 +251,7 @@ check "SurrealDB fora: o resto do menu igual"          jqe --argjson r "$R" '.ba
 # fixture do app do tray (#344): mesmas chaves e mesmos tipos da resposta real. Pedido local e de outro host, id com
 # caractere inválido, custo estimado e sem preço e alerta vêm de R; o contador nulo, de D (SurrealDB fora).
 echo "$D" > "$TMP/tray-down.json"
-FIX="$ROOT/tray/Tests/Fixtures"
+FIX="$ROOT/tests/fixtures/tray"
 shape_cmp() { python3 - "$@" <<'PY'
 import json, sys
 def shape(v):
@@ -497,7 +498,7 @@ print(" ".join(f"{t}={c.execute(f'SELECT count(*) FROM {t}').fetchone()[0]}" for
 st.close()
 PY
 check "volume de exemplo montado ($(tail -1 "$TMP/gen.out"))" grep -q '^metrics=561600 spans=43200 logs=64800$' "$TMP/gen.out"
-studio_start "$TMP/v" AGENT_STUDIO_CONFIG="$ROOT/config/agent-studio/config.toml" || { cat "$TMP/v/stderr"; die "agent-studio não subiu"; }
+studio_start "$TMP/v" AGENT_STUDIO_CONFIG="$TMP/config-um-host.toml" || { cat "$TMP/v/stderr"; die "agent-studio não subiu"; }
 check "volume: 200, com máquinas, custo e erros"       jqe '(.machines | length == 2) and .cost_today.usd > 0 and (.cost_today.agents | length == 3) and .errors_last_hour.total > 0' <<<"$(tray)"
 check "volume: Claude com custo real, todo pelo log api_request" jqe '.cost_today.agents[0] | .agent == "claude" and .real_usd > 0 and .estimated == false and .unpriced_calls == 0' <<<"$(tray)"
 for i in 1 2 3 4 5 6 7; do curl -s -o /dev/null -w '%{time_total}\n' "${C[@]}" "$STUDIO_URL/v1/tray"; done | sort -n > "$TMP/times"

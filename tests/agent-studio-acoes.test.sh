@@ -199,9 +199,7 @@ check "o rebuild-state não escreve no DuckDB: as seis marcas seguem lá" bash -
 # ---------------------------------------------------------------- 9. o compose, o vault e o host
 CS="$(compose_service agent-studio)"
 check "compose: o agent-studio recebe a credencial de marcação, e só ele" bash -c 'grep -q "AGENT_STUDIO_MARK_TOKEN: \${AGENT_STUDIO_MARK_TOKEN:-}" <<<"$1" && [ "$(grep -c "AGENT_STUDIO_MARK_TOKEN" "$2/docker/compose.yaml")" = 1 ]' _ "$CS" "$ROOT"
-check "scripts/oute: a credencial de marcação é segredo de serviço (nunca no agent.env)" bash -c 'grep -E "^SERVICE_SECRET_NAMES=" "$1/scripts/oute" | grep -q "AGENT_STUDIO_MARK_TOKEN"' _ "$ROOT"
-check "secrets/README: a credencial de marcação está na pasta oute-services, não na oute-agent" bash -c 'sed -n "/^Pasta \*\*\`oute-services\`\*\*/,/^Transição/p" "$1/secrets/README.md" | grep -q "AGENT_STUDIO_MARK_TOKEN" && ! sed -n "/^Pasta \`oute-agent\`/,/^Pasta \*\*/p" "$1/secrets/README.md" | grep -q "AGENT_STUDIO_MARK_TOKEN"' _ "$ROOT"
-check "o agent não tem a credencial de marcação no código (nenhum comando do container a lê)" bash -c '! git -C "$1" grep -n "AGENT_STUDIO_MARK_TOKEN" -- docker/oute-* docker/entrypoint.sh docker/Dockerfile addons ":(exclude)docker/agent-studio"' _ "$ROOT"
+check "oute-studio: a credencial de marcação só vem do services.env" grep -q "^  unset .*AGENT_STUDIO_MARK_TOKEN" "$ROOT/scripts/oute-studio"
 
 # ---------------------------------------------------------------- 10. lógica direto em Python
 PYTHONPATH="$ROOT/docker/agent-studio:$ROOT/tests/lib" "$STUDIO_PY" - > "$TMP/py.out" 2>&1 <<'PY'

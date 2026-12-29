@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Testes de `oute studio rebuild-state` (#345, ADR-08 §7): `scripts/oute` (host) e `python -m agent_studio.rebuild_state`
+# Testes de `oute-studio rebuild-state` (#345, ADR-08 §7): `scripts/oute-studio` (host) e `python -m agent_studio.rebuild_state`
 # (one-off dentro da imagem). O agent-studio e o SurrealDB são de verdade (venv e binário fixados, sem Docker); o `docker`
 # falso faz `stop` (derruba o serviço: o DuckDB só abre depois), `run` (o one-off real, com o ambiente que o compose
 # daria) e `up` (só registra). Casos: o estado remontado de um SurrealDB vazio é igual ao que a ingestão gerou (as cinco
@@ -153,7 +153,7 @@ case "$1" in
             [[ "${F_STOP_FAIL:-}" == 1 ]] && exit 1
             if [[ -s "$F_PIDFILE" ]]; then kill "$(cat "$F_PIDFILE")" 2>/dev/null; while kill -0 "$(cat "$F_PIDFILE")" 2>/dev/null; do sleep 0.1; done; : > "$F_PIDFILE"; fi ;;
       run)  [[ " $* " == *" --entrypoint /opt/agent-studio/venv/bin/python agent-studio -m agent_studio.rebuild_state "* ]] || exit 9
-            # o ambiente do serviço: a senha chega pelo ambiente exportado pelo scripts/oute (a interpolação do compose)
+            # o ambiente do serviço: a senha chega pelo ambiente exportado pelo scripts/oute-studio (a interpolação do compose)
             env AGENT_STUDIO_DB="$F_DB" AGENT_STUDIO_SURREAL_URL="$F_SURREAL_URL" PYTHONPATH="$F_PKG" "$F_PY" -m agent_studio.rebuild_state ;;
       up)   [[ "${F_UP_FAIL:-}" == 1 ]] && exit 1
             [[ " $* " == *" agent-studio "* ]] || exit 9 ;;
@@ -165,17 +165,18 @@ SH
 chmod +x "$BIN/docker"
 export F_LOG="$TMP/calls.log" F_PIDFILE="$TMP/studio.pid"
 mkdir -p "$TMP/home/.oute" "$TMP/repo/scripts" "$TMP/repo/docker"
-cp "$ROOT/scripts/oute" "$TMP/repo/scripts/oute"; cp "$ROOT/VERSION" "$TMP/repo/VERSION"
+mkdir -p "$TMP/dados-duck" "$TMP/dados-surreal"; PASTAS=(OUTE_AGENT_STUDIO_DIR="$TMP/dados-duck" OUTE_SURREALDB_DIR="$TMP/dados-surreal" CONTAINER_UID="$(id -u)")
+cp "$ROOT/scripts/oute-studio" "$TMP/repo/scripts/oute-studio"; cp "$ROOT/VERSAO" "$TMP/repo/VERSAO"
 umask 077
 echo 'export OUTE_TESTE=1' > "$TMP/home/.oute/agent.env"
 write_services() { printf 'export AGENT_STUDIO_INGEST_TOKEN=%s\nexport AGENT_STUDIO_SURREAL_PASS=%s\n' "$1" "$2" > "$TMP/home/.oute/services.env"; }
 write_services "$STUDIO_TOKEN" "$SURREAL_TEST_PASS"
-OUTE_ENV=(OUTE_AGENT_STUDIO=1)
-oute() {
+OUTE_ENV=(OUTE_AGENT_STUDIO=1 "${PASTAS[@]}")
+cli() {
   OUT="$(env -i PATH="$BIN:$PATH" HOME="$TMP/home" OUTE_HOME="$TMP/home/.oute" LANG=C.UTF-8 TMPDIR="$TMP" OUTE_HOST=oute-teste \
     F_LOG="$F_LOG" F_PIDFILE="$F_PIDFILE" F_DB="$DB" F_SURREAL_URL="${F_SURREAL_URL:-$SURREAL_URL}" F_PKG="$PKG" F_PY="$STUDIO_PY" \
     F_NOSURREAL="${F_NOSURREAL:-}" F_STOP_FAIL="${F_STOP_FAIL:-}" F_UP_FAIL="${F_UP_FAIL:-}" \
-    ${OUTE_ENV[@]+"${OUTE_ENV[@]}"} "$TMP/repo/scripts/oute" "$@" 2>&1)"; RC=$?
+    ${OUTE_ENV[@]+"${OUTE_ENV[@]}"} "$TMP/repo/scripts/oute-studio" "$@" 2>&1)"; RC=$?
 }
 calls() { grep -c "^docker compose" "$F_LOG"; }
 start_studio() { studio_start "$TMP/s" "${SENV[@]}" || { cat "$TMP/s/stderr"; die "agent-studio não subiu"; }; echo "$STUDIO_PID" > "$F_PIDFILE"; }
@@ -184,7 +185,7 @@ start_studio() { studio_start "$TMP/s" "${SENV[@]}" || { cat "$TMP/s/stderr"; di
 wipe_surreal
 start_studio
 : > "$F_LOG"
-oute studio rebuild-state
+cli rebuild-state
 STUDIO_PID=""   # o `stop` falso derrubou o serviço
 check "rebuild-state pelo host: rc 0" test "$RC" = 0
 check "a saída traz antes, lidas e depois do one-off" bash -c 'grep -qx "antes: rodadas=0 workers=0 sessoes=0 pedidos=0 conversas=0 etapas=0 acoes=0" <<<"$1" && grep -qx "lidas: logs=14 spans=1 marcas=0" <<<"$1" && grep -qx "depois: rodadas=1 workers=1 sessoes=2 pedidos=3 conversas=1 etapas=0 acoes=0" <<<"$1"' _ "$OUT"
@@ -196,33 +197,33 @@ check "nenhuma senha nem token em argv" bash -c '! grep -qF -e "$1" -e "$2" "$3"
 
 # 5b. o one-off falha (SurrealDB inalcançável): rc 1 e o serviço sobe de novo mesmo assim
 start_studio; : > "$F_LOG"
-F_SURREAL_URL="$DEAD" oute studio rebuild-state
+F_SURREAL_URL="$DEAD" cli rebuild-state
 STUDIO_PID=""
 check "one-off falhou: rc 1, diz que rodar de novo termina" bash -c '[ "$1" = 1 ] && grep -q "rebuild-state falhou (rc 1)" <<<"$2"' _ "$RC" "$OUT"
 check "mesmo com a falha o serviço sobe de novo (stop, run, up)" test "$(grep '^docker compose' "$F_LOG" | sed -E 's/.* (stop|run|up) .*/\1/' | tr '\n' ' ')" = "stop run up "
 
 # 5c. o serviço não volta: rc 1 e o aviso
 start_studio; : > "$F_LOG"
-F_UP_FAIL=1 oute studio rebuild-state
+F_UP_FAIL=1 cli rebuild-state
 STUDIO_PID=""
-check "serviço que não sobe de novo: rc 1 e manda rodar oute up" bash -c '[ "$1" = 1 ] && grep -q "não subiu de novo: rode oute up" <<<"$2"' _ "$RC" "$OUT"
+check "serviço que não sobe de novo: rc 1 e manda rodar oute-studio up" bash -c '[ "$1" = 1 ] && grep -q "não subiu de novo: rode oute-studio up" <<<"$2"' _ "$RC" "$OUT"
 
 # 5d. pré-condições: nada é parado
 : > "$F_LOG"
-OUTE_ENV=(); oute studio rebuild-state
+OUTE_ENV=(); cli rebuild-state
 check "sem OUTE_AGENT_STUDIO=1: erro claro, rc 1, docker intocado" bash -c '[ "$1" = 1 ] && grep -q "OUTE_AGENT_STUDIO=1" <<<"$2" && [ ! -s "$3" ]' _ "$RC" "$OUT" "$F_LOG"
-OUTE_ENV=(OUTE_AGENT_STUDIO=1)
-F_NOSURREAL=1 oute studio rebuild-state
+OUTE_ENV=(OUTE_AGENT_STUDIO=1 "${PASTAS[@]}")
+F_NOSURREAL=1 cli rebuild-state
 check "SurrealDB fora do ar: erro claro, rc 1, o agent-studio não foi parado" bash -c '[ "$1" = 1 ] && grep -q "oute-surrealdb não está de pé" <<<"$2" && ! grep -q "^docker compose" "$3"' _ "$RC" "$OUT" "$F_LOG"
 write_services "$STUDIO_TOKEN" ""
-oute studio rebuild-state
+cli rebuild-state
 check "senha do SurrealDB ausente no services.env: erro claro, rc 1, nada parado" bash -c '[ "$1" = 1 ] && grep -q "agent-studio não está configurado" <<<"$2" && ! grep -q "^docker compose" "$3"' _ "$RC" "$OUT" "$F_LOG"
 write_services "$STUDIO_TOKEN" "$SURREAL_TEST_PASS"
-F_STOP_FAIL=1 oute studio rebuild-state
+F_STOP_FAIL=1 cli rebuild-state
 check "não consegue parar: erro claro, rc 1, sem run nem up" bash -c '[ "$1" = 1 ] && grep -q "não consegui parar o agent-studio" <<<"$2" && ! grep -qE "^docker compose .* (run|up) " "$3"' _ "$RC" "$OUT" "$F_LOG"
-oute studio rebuild-state --nada
-check "argumento a mais: rc 2, docker intocado" bash -c '[ "$1" = 2 ] && grep -q "^uso: oute studio rebuild-state" <<<"$2"' _ "$RC" "$OUT"
-oute studio outra
-check "subcomando desconhecido: rc 2 e o uso lista os dois" bash -c '[ "$1" = 2 ] && grep -q "rebuild-state" <<<"$2" && grep -q "studio replay" <<<"$2"' _ "$RC" "$OUT"
+cli rebuild-state --nada
+check "argumento a mais: rc 2, docker intocado" bash -c '[ "$1" = 2 ] && grep -q "^uso: oute-studio rebuild-state" <<<"$2"' _ "$RC" "$OUT"
+cli outra
+check "subcomando desconhecido: rc 2 e o uso lista os dois" bash -c '[ "$1" = 2 ] && grep -q "rebuild-state" <<<"$2" && grep -q "replay --from" <<<"$2"' _ "$RC" "$OUT"
 
 check_end

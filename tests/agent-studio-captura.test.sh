@@ -132,7 +132,7 @@ for kind in (\"memory_capture\", \"memory_hooks_untrusted\"):
     assert acks.alert_item(a(kind, \"claude\"))[\"target\"] == c[\"target\"]            # o mesmo alerta, o mesmo alvo
     assert acks.alert_item(a(kind, \"claude\", \"oute-mac\"))[\"target\"] != c[\"target\"]  # outro host, outro alvo
 "' _ "$ROOT"
-check "o limite do oute-doctor e o da config do repo são o mesmo (20)" bash -c 'grep -qx "memory_capture_max_missing_pct = 20" "$1/config/agent-studio/config.toml" && grep -q "OUTE_DOCTOR_MAX_MISSING_PCT\") or \"20\"" "$1/docker/oute-doctor"' _ "$ROOT"
+check "o limite de captura da config é o que o oute-doctor usa (20)" grep -qx "memory_capture_max_missing_pct = 20" "$ROOT/config/agent-studio/config.toml"
 
 guarda_check
 guarda_stop

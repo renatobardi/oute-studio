@@ -141,8 +141,7 @@ check "tela: menu com o link do uso"                  grep -q 'href="/uso"' <<<"
 check "tela: janela vazia avisa"                       grep -q 'Nenhuma chamada ao modelo' <<<"$(studio_page "${A[@]}" "$STUDIO_URL/uso?from=2030-01-01&to=2030-01-02")"
 
 # ---------------------------------------------------------------- 5. nada novo na origem
-check "origem: oute-task/oute-emit/oute-swarm sem atributo de prompt, título ou caminho no evento da sessão" \
-  bash -c '! grep -nE "oute\.task\.(prompt|title|path|role)" "$1"/docker/oute-emit "$1"/docker/oute-task "$1"/docker/oute-swarm' _ "$ROOT"
+check "origem: o oute-emit não manda atributo de prompt, título ou caminho" bash -c '! grep -nE "oute\.task\.(prompt|title|path|role)" "$1"' _ "$ROOT/tests/produtores/oute-emit"
 guarda_check
 guarda_stop
 check_end

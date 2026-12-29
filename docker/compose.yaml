@@ -1,0 +1,127 @@
+# agent-studio e o banco de estado dele. Quem chama é o scripts/oute-studio, que confere segredos e pastas antes.
+name: oute-studio
+
+# stdout dos containers: rotação (sem isso o json-file do Docker cresce sem limite no disco)
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
+services:
+  agent-studio:
+    # ADR-08: recebe OTLP/HTTP JSON do coletor de cada máquina e grava no DuckDB (sem repetir; 2xx só depois do commit).
+    # O nome do serviço é o endereço que o coletor usa na rede do Docker: não mude. Um processo só (o DuckDB aceita um
+    # escritor só).
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: ghcr.io/renatobardi/oute-studio:${STUDIO_VERSION:-latest}
+    container_name: oute-agent-studio
+    logging: *logging
+    restart: unless-stopped
+    user: "10001:10001"
+    entrypoint: ["/opt/agent-studio/venv/bin/python", "-m", "agent_studio"]
+    environment:
+      # duas credenciais (#256, ADR-08 §6): ingestão (pasta oute-services do vault; só o collector manda com ela) e
+      # leitura (pasta oute-agent; agente, tray e tela). Sem a de leitura, uma só para tudo (transição).
+      AGENT_STUDIO_INGEST_TOKEN: ${AGENT_STUDIO_INGEST_TOKEN:-}
+      AGENT_STUDIO_READ_TOKEN: ${AGENT_STUDIO_READ_TOKEN:-}
+      # terceira credencial (#510, ADR-08 §6): a de marcação das ações da página da rodada (`POST /rodada/acao`). Pasta oute-services
+      # do vault; só o agent-studio a recebe, nunca o agent. Sem ela (ou igual a uma das outras), a rota não existe.
+      AGENT_STUDIO_MARK_TOKEN: ${AGENT_STUDIO_MARK_TOKEN:-}
+      AGENT_STUDIO_DB: /data/agent-studio/agent-studio.duckdb
+      AGENT_STUDIO_PORT: "8430"
+      PYTHONPATH: /opt/agent-studio/app
+      # config (#203: preços do custo estimado; #204: hosts e limites), montada só leitura logo abaixo
+      AGENT_STUDIO_CONFIG: /etc/oute/agent-studio/config.toml
+      # conferência diária dos preços (#339, ADR-08): uma das duas chamadas do agent-studio à internet (a outra é o Jev, #749), `GET https://` sem
+      # credencial a models.dev e OpenRouter (duas URLs fixas no código). A tabela do seletor lista os modelos a conferir.
+      AGENT_STUDIO_PRICE_CHECK: "1"
+      # fase da conversa (#749, ADR-08 "Fase da conversa"): a segunda chamada do agent-studio à internet, o Jev na TypeSafe
+      # (`POST https://`, só o texto do primeiro pedido, teto de 3 s). A chave é segredo de serviço (pasta oute-services, item
+      # agent-studio); sem ela o Jev não é chamado e a conversa fica na classificação pela ação. A leitura do Uso confere a
+      # classificação no máximo a cada 30 s
+      AGENT_STUDIO_JEV_KEY: ${AGENT_STUDIO_JEV_KEY:-}
+      AGENT_STUDIO_PHASE_TTL_S: "30"
+      # o tray e os alertas valem por 5 s (#570): o tray de cada Mac, a barra de alertas de cada tela e o /v1/alerts pediam a
+      # mesma conta ao mesmo tempo; uma chamada só a refaz. 0 = sempre refaz
+      AGENT_STUDIO_READ_TTL_S: "5"
+      AGENT_STUDIO_SELECT_TABLE: /etc/oute/select/models.toml
+      # estado derivado (#187): o SurrealDB pela rede studio (#256); os dois bancos juntos ou nenhum (503)
+      AGENT_STUDIO_SURREAL_URL: http://surrealdb:8000
+      AGENT_STUDIO_SURREAL_PASS: ${AGENT_STUDIO_SURREAL_PASS:-}
+      # telemetria própria (#188): logs (só avisos, com teto) e métricas pelo SDK OTel ao collector local, com a
+      # origem de sempre (ADR-04) e service.name próprio; sem oute.agent (não é agente)
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_SERVICE_NAME: agent-studio
+      OTEL_RESOURCE_ATTRIBUTES: host.name=${OUTE_HOST:-oute},oute.instance=${OUTE_INSTANCE:-oute-agent},deployment.environment=${OUTE_HOST:-oute}
+      # 5 min (#570): as métricas do próprio agent-studio eram 10% das linhas de métricas do banco
+      OTEL_METRIC_EXPORT_INTERVAL: "300000"
+    ports:
+      # só loopback, nunca 0.0.0.0: o Mac chega pelo vhost agent-studio.oute.pro na tailnet (nginx, repo lab)
+      - "127.0.0.1:${OUTE_AGENT_STUDIO_PORT:-8430}:8430"
+    mem_limit: ${OUTE_AGENT_STUDIO_MEM:-6g}
+    # 2 cores: se a gravação travar de novo, ele não ocupa os 4 (usou 230% de CPU em 2026-10-05; #570)
+    cpus: ${OUTE_AGENT_STUDIO_CPUS:-2}
+    volumes:
+      # o DuckDB guarda tudo, sem retenção: fica numa pasta do disco de dados. Sem a variável, nada sobe: um volume novo
+      # do Docker nasceria vazio, como se o histórico tivesse sumido
+      - ${OUTE_AGENT_STUDIO_DIR:?pasta do DuckDB, no .env}:/data/agent-studio
+      # pasta, não arquivo: o `git pull` troca o arquivo e o reinício pega o novo, sem versão nova
+      - ./config/agent-studio:/etc/oute/agent-studio:ro
+      # tabela do seletor (ADR-02), só leitura: os modelos que a conferência de preços (#339) sempre confere
+      - ./config/select:/etc/oute/select:ro
+    healthcheck:
+      test: ["CMD", "/opt/agent-studio/venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8430/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      surrealdb:
+        condition: service_healthy
+    # oute: o collector local e o agent chegam aqui; studio: só para falar com o SurrealDB (#256)
+    networks: [oute, studio]
+
+  surrealdb:
+    # ADR-08 (#187): estado derivado (rodadas, workers, sessões, pedidos, conversas), consultado pelo tray e pela
+    # tela; pode ser remontado a partir do DuckDB ou do bucket.
+    # Fixado por digest (= v3.3.0, multi-arch). Upgrade é deliberado: troca aqui + tests/lib/surreal.sh.
+    image: ${OUTE_SURREALDB_IMAGE:-surrealdb/surrealdb:v3.3.0@sha256:681c6c22c287421b5c7d99e0fde79b6e0d32c36c1ddeaab2762a1661cb04cd20}
+    container_name: oute-surrealdb
+    logging: *logging
+    restart: unless-stopped
+    user: "10001:10001"
+    # RocksDB (recomendado em nó único; sync=every é o padrão). Autenticação ligada: root com a senha do vault.
+    command: ["start", "--no-banner", "--log", "info", "--bind", "0.0.0.0:8000", "rocksdb:///data/surrealdb"]
+    environment:
+      SURREAL_USER: root
+      SURREAL_PASS: ${AGENT_STUDIO_SURREAL_PASS:-}
+    # obrigatório: sem limite, o cache do RocksDB mede pela RAM do host (~metade dela, #139)
+    mem_limit: ${OUTE_SURREALDB_MEM:-2g}
+    cpus: ${OUTE_SURREALDB_CPUS:-1}
+    # sem porta publicada: só o agent-studio, pela rede studio
+    volumes:
+      # mesma regra do DuckDB
+      - ${OUTE_SURREALDB_DIR:?pasta do SurrealDB, no .env}:/data/surrealdb
+    healthcheck:
+      test: ["CMD", "/surreal", "is-ready", "--endpoint", "http://127.0.0.1:8000"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    # #256: fora da rede oute. O agent (yolo) não resolve nem alcança surrealdb:8000; só o agent-studio está nas duas
+    networks: [studio]
+
+networks:
+  # a rede do coletor, criada pelo compose do oute-agent
+  oute:
+    external: true
+    name: ${OUTE_NET:-oute-agent_oute}
+  # só do agent-studio com o SurrealDB. internal = sem saída e sem rota a partir da máquina
+  studio:
+    driver: bridge
+    internal: true
+    # faixa fixa, fora do conjunto padrão do Docker e das que o oute-agent usa (172.16.0 a 172.16.3): as duas redes
+    # convivem durante a troca
+    ipam:
+      config:
+        - subnet: ${OUTE_NET_SUBNET_STUDIO:-172.16.10.0/24}

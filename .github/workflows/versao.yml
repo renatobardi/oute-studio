@@ -1,0 +1,39 @@
+name: Versão
+
+# Depois do merge de uma versão nova: monta a imagem, publica no ghcr e cria a tag e a release com o texto do CHANGELOG.md.
+# Versão que já tem release não é refeita. Nada aqui mexe no servidor.
+on:
+  push:
+    branches: [main]
+    paths: [VERSAO]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency: versao
+
+jobs:
+  imagem:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Monta, confere e publica
+        run: |
+          set -euo pipefail
+          v="$(tr -d '[:space:]' <VERSAO)"
+          if gh release view "v$v" >/dev/null 2>&1; then echo "a v$v já tem release"; exit 0; fi
+          awk -v v="$v" '/^## / { dentro = ($2 == v); next } dentro' CHANGELOG.md >nota.md
+          [[ -s nota.md ]] || { echo "::error::o CHANGELOG.md não tem a seção $v"; exit 1; }
+          bash tests/imagem.sh
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "ghcr.io/renatobardi/oute-studio:$v"
+          docker logout ghcr.io
+          gh release create "v$v" --target "$GITHUB_SHA" --title "oute-studio $v" --notes-file nota.md

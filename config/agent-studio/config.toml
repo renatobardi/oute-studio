@@ -156,7 +156,7 @@ output = 0.17
 # 7 dias, e os mesmos tokens × a tabela de preços viram o alerta `cost_claude_diff`.
 claude_cost_diff_pct = 10
 # Hosts sempre ligados: só eles alertam "host sem dado". Os outros (Mac) só mostram o último dado em `hosts`.
-always_on_hosts = ["oute-server"]
+always_on_hosts = ["oute-server", "oute-mini"]
 # Host sem dado: minutos sem nenhum registro (log, span ou métrica, pela hora do fato). Host assim está parado e não
 # liga os outros alertas (valor velho): o Mac fechado não alerta; o sempre ligado alerta só "host sem dado".
 no_data_minutes = 30

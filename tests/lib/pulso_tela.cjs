@@ -23,6 +23,8 @@ async function manda(evento, atributos = {}) {
   await p.waitForURL(u => u.pathname === "/");
   await p.goto(`${U}/pulso`);
   await p.waitForFunction(() => /^Ao vivo/.test(document.querySelector("#pulso-conexao-texto").textContent));
+  check("tela: abre no grafo", await p.isVisible("#pulso-grafo") && !(await p.isVisible("#pulso-lista")) && await p.isVisible("#grafo-vazio"));
+  await p.click("[data-vista=lista]");
   check("tela: sem sessão, diz que ninguém trabalha", /^Nenhum agente trabalhando agora\./.test(await p.innerText("#pulso-vazio")));
   await manda("user_prompt");
   await p.waitForSelector("tr[data-sessao=c-tela][data-estado=pensando]", {timeout: 5000});
@@ -40,6 +42,14 @@ async function manda(evento, atributos = {}) {
   check("teclado: atualizar não rouba o foco", await p.evaluate(() => document.activeElement.id === "pulso-painel-titulo"));
   await p.keyboard.press("Escape");
   check("teclado: Esc volta para a sessão", await p.evaluate(() => document.activeElement.className === "p-abre"));
+  await p.click("[data-vista=grafo]");
+  await p.waitForSelector(".no-run[data-estado=running]");
+  check("grafo: a issue e a sessão aparecem ligadas", (await p.locator(".no").count()) === 3 && (await p.locator(".liga").count()) === 1 && /Issue 7/.test(await p.innerText(".no-run")));
+  await p.click(".no-run");
+  check("grafo: o painel da sessão é o mesmo da lista", /75%/.test(await p.innerText("#pulso-dados")) && await p.isVisible("#grafo-modos"));
+  await p.click("[data-vista=lista]");
+  check("trocar de vista mantém a sessão escolhida", (await p.getAttribute(".p-abre", "aria-pressed")) === "true" && /75%/.test(await p.innerText("#pulso-dados")));
+  await p.click("[data-vista=grafo]");
   await p.setViewportSize({width: 390, height: 844});
   check("390 px: sem rolagem lateral", await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await c.setOffline(true);
@@ -59,6 +69,7 @@ async function manda(evento, atributos = {}) {
     acoes: [{sessao: mau, maquina: mau, acao: "ferramenta", ferramenta: mau, estacao: "outras", ok: false, duracao_ms: 1, hora: new Date().toISOString()}]};
   await p.route("**/pulso/eventos", r => r.fulfill({contentType: "text/event-stream", body: `event: foto\ndata: ${JSON.stringify(foto)}\n\n`}));
   await p.goto(`${U}/pulso`);
+  await p.click("[data-vista=lista]");
   await p.waitForSelector(".p-abre");
   await p.waitForFunction(() => document.querySelector(".p-abre").textContent.startsWith("<img"));
   await p.click(".p-abre");

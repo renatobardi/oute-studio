@@ -55,16 +55,11 @@ def main():
               "(a credencial de marcação precisa ser longa)", file=sys.stderr)
         mark_token = ""
     # SurrealDB (#187): o compose sempre passa a URL; sem ela (só nos testes de ingestão), grava só no DuckDB
-    surreal = None
-    surreal_url = os.environ.get("AGENT_STUDIO_SURREAL_URL", "")
-    if surreal_url:
-        surreal_pass = os.environ.get("AGENT_STUDIO_SURREAL_PASS", "")
-        if not surreal_pass:
-            print("agent-studio: AGENT_STUDIO_SURREAL_PASS vazio (item agent-studio do vault); não subo", file=sys.stderr)
-            return 1
-        surreal = Surreal(surreal_url, os.environ.get("AGENT_STUDIO_SURREAL_USER", "root"), surreal_pass,
-                          ns=os.environ.get("AGENT_STUDIO_SURREAL_NS", "oute"),
-                          db=os.environ.get("AGENT_STUDIO_SURREAL_DB", "studio"))
+    try:
+        surreal = Surreal.from_env()
+    except ValueError as e:
+        print(f"agent-studio: {e}; não subo", file=sys.stderr)
+        return 1
     db = os.environ.get("AGENT_STUDIO_DB", "/data/agent-studio/agent-studio.duckdb")
     # memória, threads e checkpoint do DuckDB (#570): padrões no store.py; AGENT_STUDIO_DUCKDB_* troca
     try:

@@ -1,4 +1,4 @@
-# Atualização de dependência por PR, toda segunda, uma por grupo para gastar pouco Actions. Sem merge automático.
+# Atualização de dependência por PR, toda segunda: no máximo um PR aberto por tipo, com tudo junto. Sem merge automático.
 # Correção de segurança não espera a segunda: com os alertas ligados (admin/proteger-main), abre PR assim que o aviso sai.
 # O que muda a imagem chega ao servidor: antes do merge, suba o VERSAO e escreva no CHANGELOG.md, no mesmo PR.
 # De fora, por não serem lidos daqui: o SurrealDB do docker/compose.yaml (imagem escrita com variável) e as duas
@@ -8,22 +8,33 @@ updates:
   - package-ecosystem: pip
     directory: /docker/agent-studio
     schedule: { interval: weekly, day: monday }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     commit-message: { prefix: "chore(deps)" }
     groups:
-      python-menores:
-        update-types: [minor, patch]
+      python:
+        patterns: ["*"]
+    ignore:
+      # o 2 grava o banco num formato que a versão anterior pode não abrir, e a volta depende disso. É troca com ensaio
+      - dependency-name: duckdb
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker
     directory: /docker
     schedule: { interval: weekly, day: monday }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     commit-message: { prefix: "chore(deps)" }
+    groups:
+      imagens:
+        patterns: ["*"]
+    ignore:
+      # 3.14 para 3.15 é troca pensada: as bibliotecas precisam ter wheel para ele
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly, day: monday }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     commit-message: { prefix: "ci(deps)" }
     groups:
       actions:

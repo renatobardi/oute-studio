@@ -1,7 +1,9 @@
 name: Versão
 
-# Depois do merge de uma versão nova: monta a imagem, publica no ghcr e cria a tag e a release com o texto do CHANGELOG.md.
-# Versão que já tem release não é refeita. Nada aqui mexe no servidor.
+# Depois do merge de uma versão nova: monta a imagem, confere, publica no ghcr, assina e cria a tag e a release com o texto
+# do CHANGELOG.md. Versão que já tem release não é refeita.
+# A tag `latest` é a que o servidor puxa sozinho (oute-infra-ops, ADR-0018), e ele só aceita imagem assinada por este
+# arquivo na main. Por isso ela anda por último: uma falha em qualquer passo deixa a produção como está.
 on:
   push:
     branches: [main]
@@ -11,6 +13,8 @@ on:
 permissions:
   contents: write
   packages: write
+  id-token: write # a identidade do workflow, com que a imagem é assinada
+  attestations: write
 
 concurrency: versao
 
@@ -21,11 +25,13 @@ jobs:
     timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
+      REPO: ghcr.io/renatobardi/oute-studio
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Monta, confere e publica
+      - name: Monta, confere e publica com a tag da versão
+        id: imagem
         run: |
           set -euo pipefail
           v="$(tr -d '[:space:]' <VERSAO)"
@@ -35,6 +41,30 @@ jobs:
           bash tests/imagem.sh
           bash tests/seguranca.sh imagem
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "ghcr.io/renatobardi/oute-studio:$v"
+          docker push "$REPO:$v"
+          digest="$(docker inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$REPO:$v" | sed -n "s|^$REPO@||p" | head -1)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::sem o digest da imagem publicada"; exit 1; }
+          printf 'versao=%s\ndigest=%s\n' "$v" "$digest" >>"$GITHUB_OUTPUT"
+      - name: Assina
+        if: steps.imagem.outputs.versao
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REPO }}
+          subject-digest: ${{ steps.imagem.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Confere a assinatura, promove a latest e cria a release
+        if: steps.imagem.outputs.versao
+        env:
+          V: ${{ steps.imagem.outputs.versao }}
+          DIGEST: ${{ steps.imagem.outputs.digest }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "oci://$REPO@$DIGEST" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/versao.yml" --source-ref refs/heads/main
+          docker tag "$REPO:$V" "$REPO:latest"
+          docker push "$REPO:latest" | tee envio.txt
+          # é a mesma imagem que foi conferida e assinada
+          grep -q "digest: $DIGEST " envio.txt || { echo "::error::a latest não é $DIGEST"; exit 1; }
           docker logout ghcr.io
-          gh release create "v$v" --target "$GITHUB_SHA" --title "oute-studio $v" --notes-file nota.md
+          gh release create "v$V" --target "$GITHUB_SHA" --title "oute-studio $V" --notes-file nota.md

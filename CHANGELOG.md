@@ -2,6 +2,19 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
+## 1.4.2 (30/12/2026)
+
+O studio pode rodar num LXC só dele, no mesmo padrão do Draw e do Backstage.
+
+- `deploy/` e `ops/provision_lxc.sh`: o que sobe no LXC e o script que o cria, com o banco num volume próprio e um firewall que só deixa entrar o nginx e o monitor.
+- `AGENT_STUDIO_SURREAL_AUTH=database`: o studio usa o SurrealDB compartilhado com um usuário que só existe no banco dele. O padrão não muda.
+- `oute-studio carrega`: põe no LXC uma cópia do bucket ou o banco de uma pasta. O banco que já estiver lá é guardado, nunca apagado. Com `OUTE_STUDIO_LXC` no `.env`, a cópia, o replay e o `rebuild-state` agem no LXC.
+- A imagem sai assinada, e a tag `latest` só anda depois da assinatura conferida.
+- O Dependabot abre no máximo um PR por semana de cada tipo. DuckDB 2 e Python 3.15 ficam para depois da mudança.
+- O passo a passo, com a volta, está em `docs/lxc.md`.
+
+**No servidor:** ainda não instalada.
+
 ## 1.4.1 (30/12/2026)
 
 O repositório ficou público, então nome de pessoa e endereço interno saem do código.

@@ -1,0 +1,63 @@
+# O studio num LXC só dele, no desenho do Backstage e do Draw (oute-infra-ops, ADR-0018): o servidor confere a imagem
+# assinada pelo CI e roda isto de /opt/app, no LXC:
+#   docker compose -f deploy/compose.yaml --env-file .env up -d
+# Nada de IP nem de segredo aqui: vêm do /opt/app/.env (deploy/env.example), que o ops/provision_lxc.sh escreve.
+# O SurrealDB é o compartilhado (oute-surreal-db): aqui só há um container.
+name: oute-studio
+
+services:
+  agent-studio:
+    image: ghcr.io/renatobardi/oute-studio:${STUDIO_TAG:-latest}
+    # o nome que a cópia, o replay e a leitura do banco usam (scripts/oute-studio, docs/studio-banco.md)
+    container_name: oute-agent-studio
+    restart: unless-stopped
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options: {max-size: "20m", max-file: "5"}
+    mem_limit: ${STUDIO_MEM:-6g}
+    cpus: ${STUDIO_CPUS:-2}
+    # um escritor só no DuckDB: o antigo termina de gravar antes de o novo abrir o arquivo
+    stop_grace_period: 60s
+    ports:
+      # o endereço do LXC; o firewall de dentro dele só deixa passar o nginx do servidor e o monitor
+      - "${STUDIO_PUBLICAR:?defina no .env}:8430"
+    environment:
+      AGENT_STUDIO_INGEST_TOKEN: ${AGENT_STUDIO_INGEST_TOKEN:?defina no .env}
+      AGENT_STUDIO_READ_TOKEN: ${AGENT_STUDIO_READ_TOKEN:?defina no .env}
+      AGENT_STUDIO_MARK_TOKEN: ${AGENT_STUDIO_MARK_TOKEN:-}
+      AGENT_STUDIO_JEV_KEY: ${AGENT_STUDIO_JEV_KEY:-}
+      AGENT_STUDIO_DB: /data/agent-studio/agent-studio.duckdb
+      AGENT_STUDIO_PORT: "8430"
+      AGENT_STUDIO_CONFIG: /etc/oute/agent-studio/config.toml
+      AGENT_STUDIO_SELECT_TABLE: /etc/oute/select/models.toml
+      # o porquê de cada um está no docker/compose.yaml
+      AGENT_STUDIO_PRICE_CHECK: "1"
+      AGENT_STUDIO_PHASE_TTL_S: "30"
+      AGENT_STUDIO_READ_TTL_S: "5"
+      # um usuário que só existe no banco do studio: ele não vê os outros projetos da plataforma
+      AGENT_STUDIO_SURREAL_AUTH: database
+      AGENT_STUDIO_SURREAL_URL: ${AGENT_STUDIO_SURREAL_URL:?defina no .env}
+      AGENT_STUDIO_SURREAL_NS: ${AGENT_STUDIO_SURREAL_NS:-oute_studio}
+      AGENT_STUDIO_SURREAL_DB: ${AGENT_STUDIO_SURREAL_DB:-prd}
+      AGENT_STUDIO_SURREAL_USER: ${AGENT_STUDIO_SURREAL_USER:-app_prd}
+      AGENT_STUDIO_SURREAL_PASS: ${AGENT_STUDIO_SURREAL_PASS:?defina no .env}
+    volumes:
+      # /srv/studio é um volume próprio, fora do disco do LXC. Sem ele montado a pasta dados não existe e o studio não
+      # sobe, em vez de subir com um banco vazio no lugar do histórico
+      - type: bind
+        source: /srv/studio/dados
+        target: /data/agent-studio
+        bind: {create_host_path: false}
+      - ../config/agent-studio:/etc/oute/agent-studio:ro
+      - ../config/select:/etc/oute/select:ro
+    healthcheck:
+      test: ["CMD", "/opt/agent-studio/venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8430/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      # a primeira subida de uma versão pode preencher uma tabela nova
+      start_period: 180s

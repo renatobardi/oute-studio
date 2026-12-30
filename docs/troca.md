@@ -1,5 +1,7 @@
 # Trocar o studio do oute-agent pelo oute-studio
 
+**Este caminho não será usado:** o studio vai direto para um LXC próprio ([lxc.md](lxc.md)). O ensaio com o banco de verdade, abaixo, continua valendo.
+
 Só com o ok do Bardi no dia. Enquanto o studio está parado, a telemetria espera na fila em disco de cada máquina e chega depois, com a hora certa.
 
 ## Ensaio de 29/12/2026

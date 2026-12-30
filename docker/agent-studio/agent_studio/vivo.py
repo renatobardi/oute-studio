@@ -34,6 +34,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from . import estacao as est_mod
 from .state import SNAPSHOT_EVENT, SNAPSHOT_MAX, iso
+from .store import EVENTS
 
 detail = logging.getLogger("agent_studio_detail")
 
@@ -44,6 +45,7 @@ SOME_NS = 900 * SEC          # sem fato: sai da tela
 FERRAMENTA_NS = 1800 * SEC   # ferramenta sem fim deixa de contar como em uso
 GUARDA_NS = 1800 * SEC       # quanto as chamadas ficam na memória, para refazer a soma na recontagem
 CHAMADA_NS = 300 * SEC       # chamadas que a foto leva
+CONTA_NS = 7 * 86400 * SEC   # até onde a contagem de tokens volta: sem limite, ela leria o histórico inteiro do disco
 MAQUINA_NS = 86400 * SEC     # máquina sem dado há mais que isto sai da lista
 PEDIDO_NS = 7 * 86400 * SEC  # pedido sem decisão há mais que isto deixa de contar
 FOLGA_NS = 60 * SEC          # a lista da outbox só derruba o pedido mais velho que ela por esta folga (a regra do proposals.py)
@@ -486,9 +488,11 @@ class Vivo:
         def le(con):
             marcas = lambda xs: ",".join("?" * len(xs))  # noqa: E731
             cols = "dedupe_key, time_unix_nano, host_name, session_id, oute_task_id, oute_swarm_round, oute_repo, event_name, attributes, resource_attributes"
-            q = f"SELECT {cols} FROM logs WHERE time_unix_nano >= ? AND event_name IN ({{}})"
-            linhas = con.execute(q.format(marcas(nomes)), [agora - SOME_NS, *nomes]).fetchall()
-            linhas += con.execute(q.format(marcas(_GATE)), [agora - PEDIDO_NS, *_GATE]).fetchall()
+            q = "SELECT {} FROM {} WHERE time_unix_nano >= ? AND event_name IN ({})"
+            linhas = con.execute(q.format(cols, "logs", marcas(nomes)), [agora - SOME_NS, *nomes]).fetchall()
+            # a cópia pequena dos eventos do Oute: uma semana de `logs` traria do disco os atributos dela inteira
+            do_oute = cols.replace("session_id", "NULL").replace("oute_repo", "NULL").replace("resource_attributes", "NULL")
+            linhas += con.execute(q.format(do_oute, EVENTS, marcas(_GATE)), [agora - PEDIDO_NS, *_GATE]).fetchall()
             hosts = con.execute("SELECT host_name, max(time_unix_nano) FROM logs WHERE time_unix_nano >= ? AND host_name IS NOT NULL GROUP BY 1",
                                 [agora - MAQUINA_NS]).fetchall()
             return [dict(zip(cols.split(", "), x)) for x in linhas], hosts
@@ -514,9 +518,9 @@ class Vivo:
         num = lambda k: f"COALESCE(sum(TRY_CAST(json_extract_string(attributes, '$.{k}') AS BIGINT)), 0)"  # noqa: E731
         ev = [k for k, v in _EVENTOS.items() if v == CHAMADA]
         sql = (f"SELECT session_id, {num('input_tokens')} + {num('cache_read_tokens')} + {num('cache_creation_tokens')}, {num('cache_read_tokens')}, "
-               f"{num('output_tokens')} FROM logs WHERE session_id IN ({','.join('?' * len(ids))}) AND event_name IN (?, ?) AND time_unix_nano < ? GROUP BY 1")
+               f"{num('output_tokens')} FROM logs WHERE session_id IN ({','.join('?' * len(ids))}) AND event_name IN (?, ?) AND time_unix_nano >= ? AND time_unix_nano < ? GROUP BY 1")
         try:
-            lido = {r[0]: [int(x) for x in r[1:]] for r in store.read_free(lambda con: con.execute(sql, [*ids, *ev, corte]).fetchall(), "pulso")}
+            lido = {r[0]: [int(x) for x in r[1:]] for r in store.read_free(lambda con: con.execute(sql, [*ids, *ev, corte - CONTA_NS, corte]).fetchall(), "pulso")}
         except Exception:
             with self.trava:
                 for i in ids:

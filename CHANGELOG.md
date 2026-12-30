@@ -16,6 +16,18 @@ O studio passa a saber, em memória, o que cada sessão está fazendo agora, e a
 
 **No servidor:** ainda não instalada.
 
+## 1.1.1 (29/12/2026)
+
+A primeira tela depois de subir deixa de esperar o disco. No ensaio com o banco do servidor, a página inicial levou 28 segundos.
+
+- A causa: para saber o papel e a fase de cada sessão, a página lia os atributos de todos os logs já guardados. Na segunda vez eles estavam na memória, então a demora aparecia depois de subir ou de a memória ser usada por outra coisa. A versão que está no ar tem o mesmo código.
+- Os eventos do próprio Oute (sessões, rodadas e pedidos) ganham uma tabela só deles, `oute_events`, que as telas leem no lugar do histórico inteiro. A `logs` não muda e segue sendo a fonte.
+- A tabela é preenchida sozinha na primeira subida, que por isso demora alguns segundos a mais. Se a versão antiga voltar e gravar, o que faltar entra na subida seguinte.
+- O Uso faz uma junção com os logs de custo, e não três: metade do tempo, com os mesmos números.
+- O ensaio mede cada tela duas vezes e reprova se passar de 10 segundos na primeira ou de 5 na segunda.
+
+**No servidor:** ainda não instalada.
+
 ## 1.1.0 (29/12/2026)
 
 O studio passa a mostrar as máquinas: o que cada uma está fazendo agora e como ela esteve.

@@ -13,6 +13,9 @@ fuso dá a janela errada.
 
 As medidas das máquinas ficam na `machine_samples` (uma linha por leitura, a cada 30 s): `cpu` é fração de 0 a 1, memória, swap e disco são bytes.
 
+Os eventos do próprio Oute (`event_name` que começa com `oute.`) têm uma cópia na `oute_events`, bem menor que a `logs`. Para
+sessões, rodadas e pedidos, leia dela: na `logs`, uma pergunta sem janela sobre `attributes` lê o histórico inteiro do disco.
+
 ## Janela pelo tempo do fato
 
 - Filtre pela coluna `time_unix_nano` (inteiro, nanossegundos desde 1970), não pela coluna `time` (com fuso). É a hora

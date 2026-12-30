@@ -234,6 +234,14 @@ antes = json.dumps(quente.foto()["sessoes"])
 quente.aquece(st)
 check("aquecer com o lote já aplicado não conta em dobro", json.dumps(quente.foto()["sessoes"]) == antes)
 
+app, st, vivo, R = novo("gate-subida")
+post(app, [canal(R.t - 86400 * SEC, "proposed", "20260101-000000-c", **{"oute.canal.sessao": "c1"}), canal(R.t - 86000 * SEC, "proposed", "20260101-000000-d"), canal(R.t - 80000 * SEC, "decided", "20260101-000000-d")], SEM)
+post(app, [prompt(R.t)])
+quente = V.Vivo(R)
+quente.aquece(st)
+f = quente.foto()
+check("a subida acha o pedido de ontem que ainda espera", f["maquinas"][0]["esperando"] == 1 and f["sessoes"][0]["estado"] == "esperando")
+
 # ---------------------------------------- falha do estado vivo
 app, st, vivo, R = novo("falha")
 def explode(*a): raise RuntimeError(SEGREDO)

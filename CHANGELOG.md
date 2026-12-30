@@ -2,6 +2,16 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
+## 1.8.3 (30/12/2026)
+
+A troca foi feita em 30/12/2026, e o `admin/trocar-lxc` fica com o que ela ensinou.
+
+- `coletor` e `volta` não dependem mais da imagem do oute-agent que já saiu do ghcr: vale a que está no servidor.
+- Se o coletor não sobe, o comando diz `PAREI`, e não muda mais nada.
+- O studio em si não muda nesta versão.
+
+**No servidor:** ainda não instalada.
+
 ## 1.8.2 (30/12/2026)
 
 O studio não abre mais uma versão nova com o estilo da antiga.

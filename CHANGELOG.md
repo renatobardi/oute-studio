@@ -2,13 +2,26 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
-## 1.2.1 (29/12/2026)
+## 1.3.1 (29/12/2026)
 
 O repositório ficou público, então nome de pessoa e endereço interno saem do código.
 
 - O menu mostra o endereço que o navegador pediu, e não um fixo. O nome do Bardi e o selo com o nome do servidor saem da tela.
 - Os documentos usam um endereço de exemplo.
 - Um teste recusa nome, e-mail, endereço interno ou IP privado em qualquer arquivo.
+
+**No servidor:** ainda não instalada.
+
+## 1.3.0 (29/12/2026)
+
+A página **Issues**, no grupo Análise: quanto cada issue gastou, e em quê.
+
+- Uma linha por issue, com o gasto em escrever, corrigir e auditar, o número de auditorias, o total e o último gasto. Toda coluna ordena.
+- Filtros por período, repositório, etapa, modelo, número de auditorias, origem do número da issue e busca por nome, issue ou PR. Três visões prontas: Mais caras, Muitas voltas (4 auditorias ou mais) e Número deduzido. Filtro e visão ficam no endereço da página.
+- Três gráficos que seguem os filtros: gasto por dia, issues que mais gastaram e gasto médio pelo número de auditorias.
+- Preço de lista ou parte da mensalidade, com a explicação de cada um na tela. O dólar é estimativa para comparar issues.
+- O que não tem issue aparece à parte, com as conversas que mais gastaram. Sem filtro, o total é o da página Uso.
+- Ainda não mostra título nem estado da issue no GitHub, nem épicos: o oute-kit precisa mandar esses dados antes.
 
 **No servidor:** ainda não instalada.
 

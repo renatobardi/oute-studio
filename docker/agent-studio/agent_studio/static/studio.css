@@ -734,10 +734,10 @@ tr:has(.p-abre[aria-pressed="true"]) td { background: var(--muted); }
 .grafo-ligado { display: grid; width: 100%; padding: 7px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .grafo-ligado:hover { text-decoration: underline; }
 .grafo { color-scheme: dark; --background: oklch(0.147 0.004 49.25); --foreground: oklch(0.985 0.001 106.423); --card: oklch(0.216 0.006 56.043); --muted: oklch(0.268 0.007 34.298); --muted-foreground: oklch(0.75 0.01 56.259); --border: oklch(1 0 0 / 14%); --input: oklch(1 0 0 / 20%); --ring: oklch(0.985 0.001 106.423); --destructive: oklch(0.704 0.191 22.216); --gate: oklch(0.83 0.14 80); --gate-tint: oklch(0.28 0.06 75); --g-rodando: oklch(0.74 0.13 250); --g-feito: oklch(0.76 0.13 160);
-  display: flex; flex-direction: column; min-width: 0; height: clamp(460px, calc(100vh - 150px), 1000px); overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-2xl); background: var(--background); color: var(--foreground); }
+  display: flex; flex-direction: column; min-width: 0; height: max(460px, min(100vh - 150px, 640px), min(100vh - 345px, 1000px)); overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-2xl); background: var(--background); color: var(--foreground); }
 .grafo-filtros { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
 .grafo-filtros select, .grafo-filtros input { height: 38px; padding: 0 12px; border-radius: 99px; font-size: 13px; }
-.grafo-filtros input { flex: 0 1 190px; min-width: 120px; }
+.grafo-filtros input { flex: 1 1 120px; min-width: 120px; max-width: 190px; }
 .grafo-filtros .grafo-seg button[aria-pressed="false"] { text-decoration: line-through; }
 .grafo-palco { position: relative; flex: 1; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; background-image: radial-gradient(oklch(1 0 0 / 11%) 1px, transparent 1.3px); }
 .grafo-palco:focus { outline: none; }

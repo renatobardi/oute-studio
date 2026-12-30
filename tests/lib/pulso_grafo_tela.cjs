@@ -53,6 +53,24 @@ const issue = (n, status, repo = "exemplo") => no(`issue:${repo}/${n}`, "issue",
     check("título e PR: sem erro " + erros.join(" | "), !erros.length);
     await c.close();
   }
+  // ---- rolar a página com o cursor no grafo não o tira da tela
+  for (const [nome, viewport, quantas] of [["janela alta, tudo cabe", {width: 1265, height: 1230}, 3], ["notebook, não cabe", {width: 1440, height: 800}, 14]]) {
+    const {c, p, erros} = await abre({viewport}, foto(Array.from({length: quantas}, (_, i) => issue(i + 1, "running")), []));
+    const conta = () => p.evaluate(() => {
+      const r = document.querySelector("#grafo-palco").getBoundingClientRect();
+      return [...document.querySelectorAll(".no")].filter(x => { const q = x.getBoundingClientRect(); return q.bottom > r.top && q.top < r.bottom && q.right > r.left && q.left < r.right; }).length;
+    });
+    const abriu = await conta(), y0 = await p.evaluate(() => scrollY), r = await p.$eval("#grafo-palco", x => { const q = x.getBoundingClientRect(); return [q.left + q.width / 2, q.top + 60]; });
+    for (const d of [300, -300]) {
+      await p.mouse.move(...r);
+      for (let i = 0; i < 12; i++) { await p.mouse.wheel(0, d); await p.waitForTimeout(40); }
+      if (d > 0) check(`${nome}: a página rola quando o grafo chega ao fim`, (await p.evaluate(() => scrollY)) > y0);
+      check(`${nome}: rolar para ${d > 0 ? "baixo" : "cima"} deixa os nós à vista`, abriu > 0 && (await conta()) >= Math.min(abriu, 3));
+      await p.evaluate(() => scrollTo(0, 0));
+    }
+    check(`${nome}: a barra do alto fica numa linha, e sem erro ` + erros.join(" | "), !erros.length && (await p.$eval(".grafo-filtros", x => x.clientHeight)) < 70);
+    await c.close();
+  }
   // ---- cada tipo e cada estado: forma, borda e voz
   {
     const nos = TIPOS.flatMap(k => ESTADOS.map(e => no(`${k}-${e}`, k, e, k === "issue" ? {number: ESTADOS.indexOf(e)} : {})));

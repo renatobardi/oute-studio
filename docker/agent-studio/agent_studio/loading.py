@@ -23,6 +23,8 @@ SCREENS = {
     '/maquina': ('Máquina', 'maquinas', True, [('resumo', 'indicadores'), ('graficos', 'faixa'), ('agora', 'tabela')]),
     '/conversas': ('Conversas', 'conversas', False, [('filtros', 'faixa'), ('tabela', 'tabela')]),
     '/sessoes': ('Sessões', 'sessoes', False, [('filtros', 'faixa'), ('sessoes', 'tabela'), ('conversas', 'tabela')]),
+    '/issues': ('Issues', 'issues', False, [('filtros', 'faixa'), ('total', 'indicadores'), *[(n, 'grafico') for n in ('gasto-dia', 'por-voltas', 'mais-caras')],
+                ('tabela', 'tabela'), ('sem-issue', 'tabela')]),
     '/uso': ('Uso por papel e por fase', 'uso', False, [('filtros', 'faixa'), ('total', 'indicadores'),
              *[(n, 'grafico') for n in ('custo-dia', 'tokens-dia', 'custo-papel', 'custo-fase', 'custo-assinatura')], ('papel', 'tabela'), ('fase', 'tabela'), ('assinatura', 'tabela'),
              ('papel-modelo', 'tabela'), ('papel-fase', 'tabela'), ('sessoes-caras', 'tabela'), ('conversas-caras', 'tabela')]),

@@ -233,6 +233,20 @@ def catalog(con):
 
 
 _FINE = ("issue", "issue_source", "stage", "model", "day")
+_SCREEN = (*_FINE, "conversation")
+
+
+def fine(con, from_ns, to_ns, prices, tz, repo=None, paid=False):
+    """O gasto da janela no corte mais fino, para a página Issues (`issues_tela.py`): `{"fine": [...], "known": catalog}`. A soma é a do
+    `usage.aggregate`; no custo pago, a mensalidade de dia sem uso vem com `issue` = `rateio.NO_USE`."""
+    from . import usage   # como no `report`
+    out = []
+    for k, a in usage._sorted(usage.aggregate(con, from_ns, to_ns, prices, _SCREEN, tz, p95=False, repo=repo, paid=paid)):
+        if not a["calls"] and a["real_usd"] is None:
+            continue   # só log de erro: não é gasto
+        out.append({**dict(zip(("issue", "source", "stage", "model", "day", "conversation"), k)), "calls": a["calls"], "unpriced": a["unpriced_calls"],
+                    "estimated": a["estimated_usd"] is not None, "usd": sum(a[c] or 0 for c in ("real_usd", "listed_usd", "estimated_usd"))})
+    return {"fine": out, "known": catalog(con)}
 
 
 def _by(usage, fine, keys):

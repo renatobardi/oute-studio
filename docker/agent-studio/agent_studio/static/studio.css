@@ -606,3 +606,26 @@ th[aria-sort="ascending"] a.ordem, th[aria-sort="descending"] a.ordem { color: v
   .medidas, .faixas { grid-template-columns: minmax(0, 1fr); }
   .medidas { gap: 8px; }
 }
+
+/* issues: as três etapas têm cor própria, conferida para daltonismo nos dois temas; "sem issue" é neutro */
+:root { --e-escrever: oklch(0.5917 0.1710 254.79); --e-corrigir: oklch(0.6976 0.1771 44.34); --e-auditar: oklch(0.6972 0.1351 172.08); }
+@media (prefers-color-scheme: dark) { :root { --e-escrever: oklch(0.6362 0.1677 253.62); --e-corrigir: oklch(0.6609 0.1765 43.68); --e-auditar: oklch(0.6520 0.1255 172.72); } }
+.e-escrever, .barra-svg .e-escrever { fill: var(--e-escrever); }
+.e-corrigir, .barra-svg .e-corrigir { fill: var(--e-corrigir); }
+.e-auditar, .barra-svg .e-auditar { fill: var(--e-auditar); }
+.e-resto, .barra-svg .e-resto { fill: color-mix(in oklab, var(--muted-foreground) 45%, var(--card)); }
+/* o fio da cor do cartão separa as fatias vizinhas */
+.coluna rect[class^="e-"], .issue-barra rect { stroke: var(--card); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.barra-linha.issue-barra { grid-template-columns: minmax(0, 220px) minmax(0, 1fr) 92px; }
+.coluna-graficos { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.issue-barra .rotulo { font-size: 13px; }
+.eixo-x.centro span { text-align: center; overflow: visible; }
+.visoes a { min-width: 0; white-space: nowrap; }
+.issue-nome { font-weight: 500; }
+table.issues tfoot td { border-top: 1px solid var(--border); border-bottom: 0; background: color-mix(in oklab, var(--muted) 50%, transparent); }
+@media (max-width: 640px) {
+  .barra-linha.issue-barra { grid-template-columns: minmax(0, 120px) minmax(0, 1fr) 84px; padding: 6px 0; }
+  table.empilha tfoot { display: block; }
+  .visoes { flex-wrap: wrap; border-radius: var(--radius-2xl); }
+  .filtro select, .filtro input { width: 100%; }
+}

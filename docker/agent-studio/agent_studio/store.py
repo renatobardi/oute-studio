@@ -477,6 +477,11 @@ class Store:
         complete = self.classify_issues()
         return {"complete": complete, **self.read_free(lambda con: issues_mod.report(con, from_ns, to_ns, prices, tz, repo, paid), "issues")}
 
+    def issues_fine(self, from_ns, to_ns, prices, tz=tz_mod.UTC, repo=None, paid=False):
+        """Leitura da página Issues (oute-studio#11): o corte fino e o que as decisões guardam de cada issue."""
+        complete = self.classify_issues()
+        return {"complete": complete, **self.read_free(lambda con: issues_mod.fine(con, from_ns, to_ns, prices, tz, repo, paid), "issues")}
+
     def usage(self, from_ns, to_ns, prices, tz=tz_mod.UTC, repo=None, paid=False, sub=None):
         """Leitura do `/v1/usage` (#203), fora da trava do escritor (#570). `repo` (#528), `paid` (#531, custo
         pago) e `sub` (#679, assinatura) só a tela `/uso` passa; o `GET /v1/usage` não tem os parâmetros. Antes, põe em dia a fase das

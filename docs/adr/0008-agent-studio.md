@@ -711,7 +711,7 @@ Adendo da issue #832, pedido do Bardi em 2026-10-12 e liberado em `aidlc:build`.
 
 **Pendente, no PR e na issue:** o quadro de 7 dias (chamadas e custo de subagente por papel e origem) e a recomendação sobre manter a redação do Haiku em subagente. Os dois dependem de dados depois do deploy do agent-studio.
 
-### LXC próprio (oute-studio 1.3.2)
+### LXC próprio (oute-studio 1.4.2)
 
 Decisão do Bardi em 29/12/2026: o studio sai do compose do servidor e vai para um LXC só dele, no padrão do oute-infra-ops (deploy por imagem assinada, ADR-0018 de lá).
 

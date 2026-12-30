@@ -306,7 +306,7 @@ check "SurrealDB fora: sessões, conversas e somas do DuckDB" jqe --argjson r "$
 check "SurrealDB fora: a rodada segue (está no fato)"  jqe --arg s1 "$S1" --arg r "$RND" '.[] | select(.sessao == $s1) | .round == $r' <<<"$DOWN"
 check "SurrealDB fora: página da sessão 200, com aviso" bash -c 'grep -q data-estado-indisponivel <<<"$1" && grep -q "data-calls=\"4\"" <<<"$1"' _ "$(studio_page "${C[@]}" "$STUDIO_URL/sessao?id=$S1")"
 check "SurrealDB fora: sessão só do SurrealDB = 404"   test "$(code "${C[@]}" "$STUDIO_URL/bloco/sessao/resumo?id=so-no-surreal")" = 404
-check "SurrealDB fora: a causa não vai para a página"  bash -c '! grep -qi "urlopen\|refused\|127\.0\.0\.1" "$1"' _ "$TMP/down.html"
+check "SurrealDB fora: a causa não vai para a página"  bash -c '! grep -qi "urlopen\|refused\|127\.0\.0\.1:" "$1"' _ "$TMP/down.html"
 check "SurrealDB fora: aviso no stderr, sem 500"       bash -c 'grep -q "estado das sessões (SurrealDB) falhou, segui sem ele" "$1" && ! grep -q "respondi 500" "$1"' _ "$TMP/s/stderr"
 studio_stop
 

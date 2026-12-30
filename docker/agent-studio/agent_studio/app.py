@@ -24,6 +24,8 @@ consulta agregada de uso (`GET /v1/usage`, ADR-08 §9, #203), os alertas do pipe
   (`marcar.py`, `acks.py`); sem a credencial a rota não existe. O `GET /v1/alerts` e o `GET /v1/tray` não mudam com o ack.
 - `GET /v1/tray`: só leitura, credencial de leitura; leitura do DuckDB que falha = 500; SurrealDB fora = 200 com
   `proposals.available` = `false` e `steps.available` = `false` (o resto do menu segue); o bloco `steps` (#508) lê o SurrealDB à parte.
+- `GET /v1/pulso` e `GET /pulso/eventos` (SSE): o que cada sessão faz agora (`vivo.py`, oute-studio#3); só leitura, em memória. O lote
+  passa ao estado vivo depois do commit, e falha lá não muda a resposta ao coletor.
 - Leitura (`GET /v1/usage`, `GET /v1/alerts`, `GET /v1/tray` e as páginas) aceita o `Bearer` ou o cookie do login
   (#206); a ingestão, só o `Bearer`.
 """
@@ -44,7 +46,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from . import store as store_mod
 from . import (acoes as acoes_mod, auth as auth_mod, config as config_mod, etapas as etapas_mod, maquinas as maquinas_mod, otlp, planos as planos_mod, prices as prices_mod, state, telemetry, tray as tray_mod,
-               tz as tz_mod, web)
+               tz as tz_mod, vivo as vivo_mod, web)
 
 log = logging.getLogger("agent_studio")
 detail = logging.getLogger("agent_studio_detail")
@@ -92,6 +94,7 @@ def create_app(store, token, surreal=None, tel=None, on_shutdown=None, config=No
     tel = tel or telemetry.Noop()
     store.obs = tel.phase  # tempo por fase da gravação e das leituras (#570)
     config = config or config_mod.Config()
+    vivo = vivo_mod.Vivo()  # o que cada sessão faz agora (Pulso), em memória
 
     # na parada: o uvicorn reenvia o SIGTERM a si mesmo depois de parar, então o que vem depois do uvicorn.run não
     # roda; exportar o resto da telemetria e fechar o DuckDB fica aqui
@@ -101,7 +104,9 @@ def create_app(store, token, surreal=None, tel=None, on_shutdown=None, config=No
             price_job.start()  # a conferência de preços (#339) em segundo plano; falha dela nunca chega aqui
         if phase_job:
             phase_job.start()  # a fase das conversas e o Jev (#749) em segundo plano; falha dela nunca chega aqui
+        vivo.inicia(store, tel.warn)
         yield
+        vivo.para()
         if price_job:
             price_job.stop()
         if phase_job:
@@ -117,6 +122,8 @@ def create_app(store, token, surreal=None, tel=None, on_shutdown=None, config=No
     # para o /readyz (#570): quando chegou a última ingestão e quando a última foi gravada (a subida conta como gravação)
     app.state.last_attempt = None
     app.state.last_ok = time.monotonic()
+    app.state.vivo = vivo
+    vivo_mod.monta(app, auth, tel, vivo, web.HEADERS)
 
     async def ingest(signal, request):
         resp = await _ingest(signal, request)
@@ -201,6 +208,12 @@ def create_app(store, token, surreal=None, tel=None, on_shutdown=None, config=No
             return JSONResponse({"message": "gravação falhou; reenvie"}, status_code=503, headers={"Retry-After": "5"})
         n, dup = (sum(w[i] for w in written.values()) for i in (0, 1))
         tel.written(signal, n, dup, time.monotonic() - t0, ok=True)
+        try:
+            for name, batch in ((table, rows), *extra.items()):
+                await run_in_threadpool(vivo.aplica, name, batch)
+        except Exception as e:  # noqa: BLE001 — o lote já está gravado: o Pulso nunca muda a resposta ao coletor
+            tel.warn("pulso-failed", "pulso: lote não aplicado (%s): %s", signal, type(e).__name__)
+            detail.exception("pulso: lote não aplicado (%s)", signal)
         # só no stderr (INFO não sai como log OTel: seria um registro novo por requisição, em laço)
         log.info("%s: %d gravados, %d repetidos", signal, n, dup)
         # quantos entraram e quantos já estavam: o `replay` (#159) soma isso; o collector ignora

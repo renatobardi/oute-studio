@@ -37,6 +37,15 @@
       <nav class="nav-grupo" aria-label="Principal">
         <a class="nav-item" href="{{ com_custo("/") }}"{% if _nav == "dashboard" %} aria-current="page"{% endif %}>{{ icon("layout-dashboard") }}<span>Dashboard</span></a>
       </nav>
+      <div class="nav-bloco">
+        <div class="nav-rotulo">Máquinas</div>
+        <nav class="nav-grupo" aria-label="Máquinas">
+          <a class="nav-item" href="{{ com_custo("/maquinas") }}"{% if _nav == "maquinas" and not machine %} aria-current="page"{% endif %}>{{ icon("activity") }}<span>Todas</span></a>
+          {% for host, nome in menu_machines %}
+          <a class="nav-item" href="{{ com_custo("/maquina?id=" ~ (host|urlencode)) }}"{% if _nav == "maquinas" and machine == host %} aria-current="page"{% endif %}>{{ icon("server") }}<span>{{ nome }}</span></a>
+          {% endfor %}
+        </nav>
+      </div>
       {% for label, items in _groups %}
       <div class="nav-bloco">
         <div class="nav-rotulo">{{ label }}</div>

@@ -149,6 +149,13 @@ cache_creation = 12.5
 input = 0.037
 output = 0.17
 
+# Nome de cada máquina nas telas (menu Máquinas). Sem entrada aqui, a tela mostra o nome do host; a máquina que manda dado
+# aparece em "Todas" do mesmo jeito.
+[machine_names]
+oute-server = "oute-server"
+oute-mini = "VM do Mac mini"
+oute-mac = "MacBook"
+
 # Alertas do pipeline (ADR-08 §8, #204), devolvidos pelo `GET /v1/alerts`. Chave ausente = o valor abaixo (que é
 # também o padrão do código); chave desconhecida ou valor inválido = o padrão, com o motivo em `config.errors`.
 [alerts]

@@ -438,6 +438,8 @@ check("janela vencida: devolve a última sem esperar a conta", r3 is r2 and time
 time.sleep(1.5)
 check("e refaz a conta em segundo plano", db9.dashboard(base - 3600 * SEC, base, None) is not r2)
 ST.DASH_TTL_S = 60
+while db9._dash_refreshing:  # a chamada de cima pode ter aberto outra conta: ela pegaria a consulta trocada abaixo com o prazo de 50 s
+    time.sleep(0.05)
 ST.dash_mod.snapshot = lambda con, *a, **k: con.execute("SELECT count(*) FROM range(100000000000)").fetchall()
 ST.DASH_DEADLINE_S = 0.3
 t0 = time.time()

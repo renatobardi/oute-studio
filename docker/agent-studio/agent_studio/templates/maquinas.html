@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% set nav = "maquinas" %}
+{% set crumbs = [("Máquinas", none), ("Todas", none)] %}
+{% from "_macros.html" import filter, badge, icon with context %}
+{% from "_graficos_maquinas.html" import medidores, agora, linha_do_tempo, passo, sessoes with context %}
+{# Todas as máquinas: agora e linha do tempo. Só leitura. `live(bloco)` = o endereço do bloco que se atualiza sozinho. #}
+{% block title %}Máquinas · Agent Studio{% endblock %}
+{% block main %}
+<div class="pagina">
+{% call fragment("filtros") %}
+<div class="pagina-topo">
+  <div class="titulo-linha">{% if loading_target is none %}<h1>Máquinas</h1>{% endif %}{{ filter("/maquinas", windows, hours, range, custo_ctl=false) }}</div>
+  <p class="nota janela" data-janela>O período vale para a linha do tempo: {{ from_ns|ts }} a {{ to_ns|ts }} · {{ tzl() }}</p>
+</div>
+{% endcall %}
+
+{% call fragment("maquinas") %}
+<section class="vivo" id="maquinas" hx-get="{{ live("maquinas") }}" hx-trigger="every 15s" hx-swap="outerHTML">
+  <p class="nota">{{ data.machines|selectattr("state", "ne", "off")|list|length }} ligadas de {{ data.machines|length }} · lido em {{ data.at_ns|ts }}, a cada 15 segundos</p>
+  <div class="maquinas">
+  {% for m in data.machines %}
+  <a class="cartao maquina {{ m.state }}" href="{{ com_custo("/maquina?id=" ~ (m.host|urlencode)) }}" data-maquina="{{ m.host }}" data-estado="{{ m.state }}" data-sessoes="{{ m.working }}">
+    <div class="maquina-topo">{{ icon("server", 18) }}<div><strong>{{ m.name }}</strong><span class="fino">{{ m.host }}</span></div>
+      {% if m.state == "off" %}{{ badge("sem sinal" if m.always_on else "desligada", "destrutivo" if m.always_on else "secundario") }}{% elif m.sample and m.sample.attention %}{{ badge("atenção", "destrutivo") }}{% elif m.state == "on" %}{{ badge("normal", "contorno") }}{% else %}{{ badge("sem medidas", "secundario") }}{% endif %}
+    </div>
+    {% if m.sample %}{{ medidores(m.sample) }}
+    {% elif m.state == "unmeasured" %}<p class="nota">Os agentes mandam dados, mas esta máquina ainda não mede processador, memória e disco.</p>
+    {% elif m.last_ns is none %}<p class="nota">Nenhum dado até agora.</p>
+    {% else %}<p class="nota">Último dado em {{ m.last_ns|ts }}.</p>{% endif %}
+    <p class="maquina-pe">{% if m.working %}<strong>{{ sessoes(m.working) }}</strong> com atividade{% else %}Nenhum agente trabalhando{% endif %}</p>
+  </a>
+  {% endfor %}
+  </div>
+</section>
+{% endcall %}
+
+{% call fragment("agora") %}
+<section class="cartao bloco" id="agora" data-total="{{ data.working_total }}" hx-get="{{ live("agora") }}" hx-trigger="every 15s" hx-swap="outerHTML">
+  <div class="grafico-topo"><h2>Acontecendo agora</h2><span class="nota">{{ sessoes(data.working_total) }} com atividade nos últimos 15 minutos</span></div>
+  {{ agora(data.working, data.working_total) }}
+</section>
+{% endcall %}
+
+{% call fragment("linha") %}
+<section class="cartao bloco" id="linha">
+  <div class="grafico-topo"><h2>Linha do tempo</h2><span class="nota">cada faixa vale {{ passo(lanes.step_s) }}</span></div>
+  {{ linha_do_tempo(lanes) }}
+</section>
+{% endcall %}
+</div>
+{% endblock %}

@@ -43,7 +43,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from . import store as store_mod
-from . import (acoes as acoes_mod, auth as auth_mod, config as config_mod, etapas as etapas_mod, otlp, planos as planos_mod, prices as prices_mod, state, telemetry, tray as tray_mod,
+from . import (acoes as acoes_mod, auth as auth_mod, config as config_mod, etapas as etapas_mod, maquinas as maquinas_mod, otlp, planos as planos_mod, prices as prices_mod, state, telemetry, tray as tray_mod,
                tz as tz_mod, web)
 
 log = logging.getLogger("agent_studio")
@@ -170,12 +170,16 @@ def create_app(store, token, surreal=None, tel=None, on_shutdown=None, config=No
         def parse():
             # fora do laço de eventos (#570): descomprimir e ler um lote de até 64 MB travava todas as rotas
             t_parse = time.monotonic()
-            rows = build(json.loads(_decompress(body, encoding)), received_ns)
+            payload, extra = json.loads(_decompress(body, encoding)), {}
+            if signal == "metrics":
+                samples, payload = maquinas_mod.take(payload, received_ns)  # as medidas das máquinas têm tabela própria
+                extra = {maquinas_mod.TABLE: samples} if samples else {}
+            rows = build(payload, received_ns)
             tel.phase("parse", time.monotonic() - t_parse, signal)
-            return rows
+            return rows, extra
 
         try:
-            rows = await run_in_threadpool(parse)
+            rows, extra = await run_in_threadpool(parse)
         except OverflowError:
             tel.warn("too-large", "recusado: %s com corpo acima de %d bytes", signal, MAX_BODY)
             return JSONResponse({"message": "corpo grande demais"}, status_code=413)
@@ -187,15 +191,15 @@ def create_app(store, token, surreal=None, tel=None, on_shutdown=None, config=No
         before_commit = (lambda: surreal.apply(stmts)) if stmts else None
         t0 = time.monotonic()
         try:
-            written = await run_in_threadpool(store.write, {table: rows}, before_commit)
+            written = await run_in_threadpool(store.write, {table: rows, **extra}, before_commit)
         except Exception as e:  # noqa: BLE001 — qualquer falha na gravação é retentável
             tel.written(signal, 0, 0, time.monotonic() - t0, ok=False)
-            tel.warn("write-failed", "gravação falhou, respondi 503 (%s, %d registros): %s", signal, len(rows),
+            tel.warn("write-failed", "gravação falhou, respondi 503 (%s, %d registros): %s", signal, len(rows) + sum(map(len, extra.values())),
                      type(e).__name__, level=logging.ERROR)
             # a causa (DuckDB, SurrealDB) só no stderr: logger fora da árvore agent_studio, sem o handler OTel
             detail.exception("gravação falhou (%s)", signal)
             return JSONResponse({"message": "gravação falhou; reenvie"}, status_code=503, headers={"Retry-After": "5"})
-        n, dup = written[table]
+        n, dup = (sum(w[i] for w in written.values()) for i in (0, 1))
         tel.written(signal, n, dup, time.monotonic() - t0, ok=True)
         # só no stderr (INFO não sai como log OTel: seria um registro novo por requisição, em laço)
         log.info("%s: %d gravados, %d repetidos", signal, n, dup)

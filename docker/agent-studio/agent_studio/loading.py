@@ -19,6 +19,8 @@ from markupsafe import Markup
 SCREENS = {
     '/': ('Dashboard', 'dashboard', False, [('filtros', 'faixa'), ('kpis', 'indicadores'), ('insights', 'faixa'),
          *[(n, 'grafico') for n in ('chamadas', 'custo-modelo', 'latencia', 'fases', 'atividade', 'sessoes', 'repos', 'assinaturas', 'ferramentas')]]),
+    '/maquinas': ('Máquinas', 'maquinas', False, [('filtros', 'faixa'), ('maquinas', 'indicadores'), ('agora', 'tabela'), ('linha', 'faixa')]),
+    '/maquina': ('Máquina', 'maquinas', True, [('resumo', 'indicadores'), ('graficos', 'faixa'), ('agora', 'tabela')]),
     '/conversas': ('Conversas', 'conversas', False, [('filtros', 'faixa'), ('tabela', 'tabela')]),
     '/sessoes': ('Sessões', 'sessoes', False, [('filtros', 'faixa'), ('sessoes', 'tabela'), ('conversas', 'tabela')]),
     '/uso': ('Uso por papel e por fase', 'uso', False, [('filtros', 'faixa'), ('total', 'indicadores'),

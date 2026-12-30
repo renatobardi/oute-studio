@@ -555,3 +555,54 @@ th[aria-sort="ascending"] a.ordem, th[aria-sort="descending"] a.ordem { color: v
 .carregamento.indicadores .shimmer span { height: 100px; }
 @keyframes studio-shimmer { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .shimmer span { animation: none; } }
+
+/* máquinas: cartões, medidores e linha do tempo */
+.vivo { display: flex; flex-direction: column; gap: 12px; }
+.vivo > .nota { margin: 0; font-size: 12px; }
+.maquinas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 16px; }
+.maquina { display: flex; flex-direction: column; gap: 14px; padding: 18px; color: var(--foreground); }
+.maquina:hover { text-decoration: none; box-shadow: 0 0 0 1px var(--ring); }
+.maquina.off { background: var(--muted); }
+.maquina > .nota { margin: 0; padding: 0; font-size: 13px; }
+#linha > .nota, #agora > .nota, #graficos > .nota { padding: 0; }
+#graficos .janelas a { min-width: 0; padding: 0 10px; white-space: nowrap; }
+.maquina-topo { display: flex; align-items: flex-start; gap: 10px; }
+.maquina-topo > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.maquina-topo strong { font-size: 15px; font-weight: 600; }
+.maquina-pe { margin: auto 0 0; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; }
+.medidor { display: grid; grid-template-columns: 1fr auto; gap: 5px 8px; font-size: 13px; }
+.medidor-nome { color: var(--muted-foreground); }
+.medidor-valor { font-weight: 500; font-variant-numeric: tabular-nums; }
+.medidor-svg { grid-column: 1 / -1; display: block; width: 100%; height: 6px; border-radius: 9999px; }
+.medidor-svg .trilho, .faixas-svg .trilho { fill: var(--muted); }
+.medidor-svg .cheio { fill: var(--primary); }
+.medidor.alto .cheio { fill: var(--destructive); }
+.medidor.alto .medidor-valor { color: var(--destructive); }
+.medidores-largos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
+.tile-valor small { font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--muted-foreground); }
+.medidas { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 16px 12px; }
+.medida-nome { display: flex; flex-direction: column; font-size: 13px; }
+.medida-nome > span { color: var(--muted-foreground); }
+.medida-nome strong { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.sem-medida { align-self: center; }
+.medida-svg { display: block; width: 100%; height: 100px; }
+.medida-svg .grade { stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.medida-svg .grade.tracejada { stroke-dasharray: 4 3; }
+.medida-svg .pico { fill: color-mix(in oklab, var(--primary) 14%, var(--card)); }
+.medida-svg .linha { fill: none; stroke: var(--primary); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.medida-svg .alvo { fill: transparent; }
+.medida-svg .guia { stroke: var(--muted-foreground); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: 0; }
+.medida-svg .ponto:hover .guia { opacity: 1; }
+.faixas { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 10px 12px; align-items: center; }
+.faixas-nome { font-size: 13px; overflow-wrap: anywhere; }
+.faixas-svg { display: block; width: 100%; height: 20px; border-radius: 5px; }
+.faixas-svg .ligada, .cor.ligada { fill: color-mix(in oklab, var(--primary) 25%, var(--card)); background: color-mix(in oklab, var(--primary) 25%, var(--card)); }
+.faixas-svg .trabalho, .cor.trabalho { fill: var(--primary); background: var(--primary); }
+.faixas-legenda { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-size: 12px; color: var(--muted-foreground); }
+.faixas-legenda span { display: inline-flex; align-items: center; gap: 6px; }
+.cor { width: 12px; height: 12px; border-radius: 3px; }
+@media (max-width: 640px) {
+  .medidores-largos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .medidas, .faixas { grid-template-columns: minmax(0, 1fr); }
+  .medidas { gap: 8px; }
+}

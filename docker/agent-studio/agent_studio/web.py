@@ -38,6 +38,7 @@ from . import (acks as acks_mod, acoes as acoes_mod, alert_text, conversations a
 from . import alerts as alerts_mod
 from . import cost as cost_mod
 from . import loading as loading_mod
+from . import maquinas as maquinas_mod
 from . import marcar as marcar_mod, phase as phase_mod
 from . import usage_charts as charts_mod
 
@@ -51,6 +52,8 @@ FERRAMENTA = "/ferramenta"
 GRUPO_INVALIDO = "grupo inválido: só o Bash tem grupos"
 CONVERSA_LOGS = "/conversa/logs"
 MAX_LOGIN_BODY = 4096
+MAQUINAS, MAQUINA = "/maquinas", "/maquina"
+WINDOWED = ("/", CONVERSAS, SESSOES, "/uso", "/ferramentas", FERRAMENTA, "/rodadas", MAQUINAS, MAQUINA)   # telas com período
 # janelas prontas das quatro telas com período (#527; horas -> rótulo); a URL aceita também from/to, como o /v1/usage, e de/ate no fuso da tela
 WINDOWS = (("24", "24 horas"), ("168", "7 dias"), ("720", "30 dias"), ("8784", "366 dias"))
 MAX_HOURS = 24 * 366  # janela máxima (ADR-08); app.py usa o mesmo valor em `hours`
@@ -114,6 +117,11 @@ def _calls(n):
     return f"{_num(n)} {'chamada' if n == 1 else 'chamadas'}"
 
 
+def _gb(n):
+    """Bytes -> `3,1 GB` (de 1024, como o sistema mostra a memória)."""
+    return "—" if n is None else f"{_br(f'{n / 2**30:.1f}')} GB"
+
+
 def _compact(n):
     """Contagem curta para rótulo de gráfico: 410k, 1,9M."""
     if n is None:
@@ -132,7 +140,7 @@ def _ago(iso):
 def _env(zone=tz_mod.UTC):
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(os.path.join(HERE, "templates")), autoescape=True,
                              undefined=jinja2.StrictUndefined, trim_blocks=True, lstrip_blocks=True)
-    env.filters.update(ts=_ts_in(zone), dur=_dur, ms=_ms, when=_when_in(zone), num=_num, usd=_usd, usdm=_usdm, ago=_ago, usd2=_usd2, pct=_pct_in, compact=_compact, calls=_calls,
+    env.filters.update(ts=_ts_in(zone), dur=_dur, ms=_ms, when=_when_in(zone), num=_num, usd=_usd, usdm=_usdm, ago=_ago, usd2=_usd2, pct=_pct_in, compact=_compact, gb=_gb, calls=_calls,
                        alert_title=alert_text.title, nome=names_mod.friendly, price_alert=lambda a: str(a.get("type", "")).startswith("price_"), alert_value=alert_text.text, proposal_path=prop_mod.page_path)
     env.tests["safe_cmd_id"] = lambda v: isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", v) is not None  # id que cabe num comando sem aspas
     env.globals["fragment"] = loading_mod.render_fragment(None, [])
@@ -220,6 +228,10 @@ def mount(app, store, auth, config, tel, window, surreal=None):
     """Liga as rotas da tela no app. `window(query_params)` é a regra de janela do `/v1/usage` (ValueError = 400).
     `surreal` = cliente do SurrealDB para o estado das sessões (`None` = sem ele: a tela mostra só o DuckDB)."""
     env = _env(config.tz)
+    # o menu lista as máquinas da config: o casco sai sem ler o banco. As outras aparecem em "Todas"
+    env.globals["menu_machines"] = sorted(((h, config.machine_names.get(h, h)) for h in {*config.alerts.always_on_hosts, *config.machine_names}),
+                                          key=lambda x: x[1].lower())
+    env.globals["machine"] = ""
     views = loading_mod.Views()
     screens = {}
     app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
@@ -407,7 +419,7 @@ def mount(app, store, auth, config, tel, window, surreal=None):
 
     def validate_screen(path, q):
         # Mesmas regras das rotas completas, antes de abrir a primeira leitura.
-        if path in ("/", CONVERSAS, SESSOES, "/uso", "/ferramentas", FERRAMENTA, "/rodadas"):
+        if path in WINDOWED:
             path_window(path, q)
         if path in ("/", "/uso"):
             sub_mod.check(q.get(sub_mod.PARAM, ""))
@@ -416,7 +428,7 @@ def mount(app, store, auth, config, tel, window, surreal=None):
                   "/pedidos": (prop_mod.PENDING_TABLE, prop_mod.RECENT_TABLE), "/rodadas": (etapas_mod.TABLE,)}
         if path in tables:
             table_states(q, *tables[path])
-        if path in ("/conversa", "/sessao", "/pedido", "/rodada", "/ciclo", CONVERSA_LOGS) and not q.get("id"):
+        if path in ("/conversa", "/sessao", "/pedido", "/rodada", "/ciclo", CONVERSA_LOGS, MAQUINA) and not q.get("id"):
             raise ValueError("Falta o id.")
         if path == "/ciclo" and not etapas_mod.CYCLE_ID.match(q["id"]):
             raise ValueError("O id do ciclo tem de ser <dono>/<repo>#<número>.")
@@ -447,7 +459,7 @@ def mount(app, store, auth, config, tel, window, surreal=None):
 
     def view_window(path, q):
         """Janela fixada na abertura (a relativa não anda entre um bloco e outro); `None` nas telas sem janela."""
-        return path_window(path, q) if path in ("/", CONVERSAS, SESSOES, "/uso", "/ferramentas", FERRAMENTA, "/rodadas") else None
+        return path_window(path, q) if path in WINDOWED else None
 
     def shell_info(path, request):
         title, nav, detail, blocks = loading_mod.SCREENS[path]
@@ -456,20 +468,24 @@ def mount(app, store, auth, config, tel, window, surreal=None):
             group = "Telemetria"
         elif nav in ("uso", "ferramentas", "precos", "planos"):
             group = "Análise"
+        elif nav == "maquinas":
+            group = "Máquinas"
         else:
             group = "Governança"
-        label = "Uso" if nav == "uso" else title
+        label = {"uso": "Uso", "maquinas": "Todas"}.get(nav, title)
         crumbs = [(group, None), (label, None)] if path != "/" else [(title, None)]
         ident = request.query_params.get("id", "")
         if detail:
-            parent = {"conversas": "Conversas", "sessoes": "Sessões", "pedidos": "Pedidos", "rodadas": "Rodadas", "ferramentas": "Ferramentas"}[nav]
+            parent = {"conversas": "Conversas", "sessoes": "Sessões", "pedidos": "Pedidos", "rodadas": "Rodadas", "ferramentas": "Ferramentas", "maquinas": "Máquinas"}[nav]
             label = names_mod.friendly(ident) if path == "/conversa" else ident or title
+            if path == MAQUINA:
+                label = config.machine_names.get(ident, ident)
             crumbs = [(parent, back), (label, None)]
         if path == CONVERSA_LOGS:
             back = "/conversa?id=" + quote(ident, safe="") + ("&erros=1" if request.query_params.get("erros") == "1" else "")
             crumbs = [("Conversas", CONVERSAS), (names_mod.friendly(ident), back), ("Logs", None)]
         return {"titulo": title, "nav": nav, "detail": detail, "blocos": blocks, "back": back, "crumbs": crumbs,
-                "shell_path": path, "id": ident}
+                "shell_path": path, "id": ident, "machine": ident if path == MAQUINA else ""}
 
     def screen(path):
         def register(fn):
@@ -648,6 +664,59 @@ def mount(app, store, auth, config, tel, window, surreal=None):
             return failed
         return page(request, "tool.html", data=data, tool=name, group=group, group_name=tools_mod.GROUPS.get(group), host=host, agent=agent, repo=repo, from_ns=from_ns, to_ns=to_ns,
                     link_qs=tools_qs(q, from_ns, to_ns, host, agent, repo), limit=tools_mod.CONV_LIMIT)
+
+    # ------------------------------------------------ máquinas: agora e histórico, só leitura
+    def live(request, path):
+        """Endereço de um bloco que se atualiza sozinho: sem a abertura, para cada pedido ler de novo."""
+        return lambda name: loading_mod.block_url(path, name, loading_mod.pairs(request.query_params))
+
+    @screen(MAQUINAS)
+    async def machines_screen(request: Request):
+        if (denied := await gate(request)) is not None:
+            return denied
+        q = request.query_params
+        try:
+            from_ns, to_ns = request_window(request)
+        except ValueError as e:
+            return error(request, 400, str(e))
+        block, data, lanes = getattr(request.state, "block", None), None, None
+        if block in (None, "maquinas", "agora"):
+            data, failed = await read(request, "máquinas", store.machines, time.time_ns(), config.alerts, config.machine_names)
+            if failed:
+                return failed
+        if block in (None, "linha"):
+            lanes, failed = await read(request, "linha do tempo das máquinas", store.machine_lanes, from_ns, to_ns, config.tz, config.machine_names)
+            if failed:
+                return failed
+        return page(request, "maquinas.html", data=data, lanes=lanes, live=live(request, MAQUINAS), from_ns=from_ns, to_ns=to_ns, windows=WINDOWS,
+                    attention=maquinas_mod.ATTENTION, **period(q, from_ns, to_ns, config.tz))
+
+    @screen(MAQUINA)
+    async def machine_screen(request: Request):
+        if (denied := await gate(request)) is not None:
+            return denied
+        q, host = request.query_params, request.query_params.get("id", "")
+        if not host:
+            return error(request, 400, "Falta o id.")
+        try:
+            from_ns, to_ns = request_window(request)
+        except ValueError as e:
+            return error(request, 400, str(e))
+        block, hist, lanes = getattr(request.state, "block", None), None, None
+        data, failed = await read(request, "máquina", store.machine, host, time.time_ns(), config.alerts, config.machine_names)
+        if failed:
+            return failed
+        if data is None:
+            return error(request, 404, "Máquina não encontrada.")
+        if block in (None, "graficos"):
+            hist, failed = await read(request, "histórico da máquina", store.machine_history, host, from_ns, to_ns, config.tz)
+            if failed:
+                return failed
+            lanes, failed = await read(request, "linha do tempo da máquina", store.machine_lanes, from_ns, to_ns, config.tz, config.machine_names, host)
+            if failed:
+                return failed
+        return page(request, "maquina.html", **data, machine=host, hist=hist, lanes=lanes, live=live(request, MAQUINA), from_ns=from_ns, to_ns=to_ns,
+                    windows=WINDOWS, attention=maquinas_mod.ATTENTION, **period(q, from_ns, to_ns, config.tz))
 
     # ------------------------------------------------ login
     @app.get("/login")

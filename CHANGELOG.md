@@ -2,7 +2,7 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
-## 1.8.4 (30/12/2026)
+## 1.8.5 (30/12/2026)
 
 Ajustes da página Issues, depois de vista com os dados reais.
 

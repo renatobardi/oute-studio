@@ -1,0 +1,9 @@
+site_name: oute-studio
+docs_dir: docs
+nav:
+  - Início: index.md
+  - Decisões: adr/0008-agent-studio.md
+  - Ler o banco: studio-banco.md
+  - Trocar e voltar: troca.md
+plugins:
+  - techdocs-core

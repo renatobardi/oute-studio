@@ -1,0 +1,9 @@
+# oute-studio
+
+O agent-studio recebe a telemetria dos agentes e das máquinas da Oute, guarda tudo e mostra o que acontece agora e o que já aconteceu.
+
+- [Decisões](adr/0008-agent-studio.md): o que foi escolhido e por quê.
+- [Ler o banco](studio-banco.md): consultas de leitura no DuckDB.
+- [Trocar e voltar](troca.md): como tirar o studio do oute-agent, como ensaiar e como voltar.
+
+Onde ele roda está no catálogo; como a infra é aplicada, no oute-infra-ops.

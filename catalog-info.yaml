@@ -1,0 +1,24 @@
+apiVersion: backstage.io/v1alpha1
+kind: System
+metadata:
+  name: oute-studio
+  description: Telemetria dos agentes e das máquinas da Oute
+  tags: [oute]
+spec:
+  owner: group:default/oute
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: oute-studio
+  description: O agent-studio. Recebe a telemetria dos agentes e das máquinas, guarda tudo e mostra agora e histórico
+  annotations:
+    github.com/project-slug: renatobardi/oute-studio
+    backstage.io/techdocs-ref: dir:.
+    backstage.io/adr-location: docs/adr
+  tags: [oute, python]
+spec:
+  type: service
+  owner: group:default/oute
+  system: oute-studio
+  lifecycle: production

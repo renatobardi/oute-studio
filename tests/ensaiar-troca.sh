@@ -35,6 +35,9 @@ cat "$TMP/out"
 grep -q '^Ensaio completo: pode trocar.$' "$TMP/out" && grep -q 'a volta funciona' "$TMP/out" || diz "faltou uma etapa"
 sobra && diz "deixou algo para trás"
 [[ "$(docker inspect -f '{{.State.Status}}' oute-agent-studio)" == created ]] || diz "mexeu no container que está no ar"
+if ENSAIO_TETO="0 0" roda; then diz "aceitou tela acima do teto"; fi
+grep -q 'passou do teto' "$TMP/out" || diz "não disse que passou do teto"
+sobra && diz "deixou algo para trás depois da tela lenta"
 echo lixo >"$TMP/bucket/vm-a-20261230T030000Z.duckdb"
 if roda; then diz "aceitou uma cópia estragada"; fi
 sobra && diz "deixou algo para trás depois de falhar"

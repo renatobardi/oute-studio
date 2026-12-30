@@ -32,10 +32,10 @@ def _context(con, kind, ids, from_ns, to_ns, repo, sub):
     return {k: {"avg": round(avg, 1), "max": int(mx)} for k, avg, mx in cur.fetchall()}
 
 
-def top(con, kind, from_ns, to_ns, prices, tz, repo=None, paid=False, sub=None, alloc=None, limit=TOP):
+def top(con, kind, from_ns, to_ns, groups, repo=None, sub=None, limit=TOP):
     """As `limit` sessões (`kind="session"`) ou conversas (`"conversation"`) mais caras da janela, na ordem do custo (empate pelo id),
-    cada uma no formato do `usage.render` com a chave `kind` e o `context` (`avg`, `max`)."""
-    groups = usage_mod.aggregate(con, from_ns, to_ns, prices, (kind,), tz, p95=False, repo=repo, paid=paid, sub=sub, alloc=alloc)
+    cada uma no formato do `usage.render` com a chave `kind` e o `context` (`avg`, `max`). `groups` = o `usage.aggregate` por `(kind,)`,
+    que o `usage.usage` já tem: refazê-lo aqui repetia duas vezes a junção com os logs de custo."""
     ranked = sorted(((k[0], a) for k, a in groups.items() if k[0] not in (None, rateio.NO_USE)), key=lambda x: (-_cost_of(x[1]), x[0]))[:limit]
     ctx = _context(con, kind, [k for k, _ in ranked], from_ns, to_ns, repo, sub)
     return [{**usage_mod.render((k,), a, (kind,)), "context": ctx.get(k, {"avg": 0.0, "max": 0})} for k, a in ranked]

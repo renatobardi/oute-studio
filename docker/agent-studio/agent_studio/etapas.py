@@ -90,8 +90,8 @@ _STEP_COLS = (f"oute_event_id AS event, time_unix_nano, host_name AS host, oute_
               f"{_ATTR % 'oute.swarm.step.reviewer'} AS reviewer, {_ATTR % 'oute.swarm.step.refcheck'} AS refcheck, "
               f"{_ATTR % 'oute.swarm.cycle'} AS cycle")
 # o nome amigável da rodada (#605), do evento de abertura (rodada antiga não tem: `None`)
-_NAME = f"SELECT arg_min({_ATTR % 'oute.swarm.round.name'}, time_unix_nano) FROM logs WHERE event_name = ? AND oute_swarm_round = ?"
-_EVENTS = f"SELECT {_STEP_COLS} FROM logs WHERE event_name = ? AND oute_swarm_round = ? ORDER BY time_unix_nano, dedupe_key"
+_NAME = f"SELECT arg_min({_ATTR % 'oute.swarm.round.name'}, time_unix_nano) FROM oute_events WHERE event_name = ? AND oute_swarm_round = ?"
+_EVENTS = f"SELECT {_STEP_COLS} FROM oute_events WHERE event_name = ? AND oute_swarm_round = ? ORDER BY time_unix_nano, dedupe_key"
 _KIND = _ATTR % 'oute.swarm.step.kind'
 _NOT_CYCLE = f"coalesce({_KIND}, '') <> 'ciclo'"   # a pasta do resumo do ciclo (#509) não é rodada
 _LIST_COLS = f"""
@@ -100,7 +100,7 @@ _LIST_COLS = f"""
            min(time_unix_nano) AS first_ns, max(time_unix_nano) AS last_ns,
            arg_max({_ATTR % 'oute.swarm.step.review'}, time_unix_nano) AS review,
            arg_max({_KIND}, time_unix_nano) AS kind
-    FROM logs WHERE event_name = ? AND oute_swarm_round IS NOT NULL AND {_NOT_CYCLE}"""
+    FROM oute_events WHERE event_name = ? AND oute_swarm_round IS NOT NULL AND {_NOT_CYCLE}"""
 # o histórico (#601): uma linha por rodada, de todos os eventos `oute.swarm.*` dela. Entra a rodada com evento de abertura
 # ou com etapa publicada, que tem evento entre o início e o fim da janela (ou antes e depois dela: estava em andamento)
 _STEP = f"event_name = '{EVENT}' AND {_NOT_CYCLE}"
@@ -118,16 +118,16 @@ _HISTORY = f"""
            arg_max({_ATTR % 'oute.swarm.step.review'}, time_unix_nano) FILTER (WHERE {_STEP}) AS review,
            arg_max({_KIND}, time_unix_nano) FILTER (WHERE {_STEP}) AS kind,
            min(time_unix_nano) AS first_ns, max(time_unix_nano) AS last_ns
-    FROM logs WHERE starts_with(event_name, ?) AND oute_swarm_round IS NOT NULL
+    FROM oute_events WHERE starts_with(event_name, ?) AND oute_swarm_round IS NOT NULL
     GROUP BY oute_swarm_round
     HAVING (opened_ns IS NOT NULL OR revisions > 0) AND first_ns < ? AND last_ns >= ?
     ORDER BY coalesce(opened_ns, first_ns) DESC, round LIMIT ?"""
 _CYCLE_STATS = _LIST_COLS + " AND list_contains(?::VARCHAR[], oute_swarm_round) GROUP BY oute_swarm_round ORDER BY first_ns, round"
 # as rodadas do ciclo só pelo DuckDB (o SurrealDB fora ou sem o registro): a revisão vigente da triagem leva o ciclo
-_CYCLE_IDS = (f"SELECT oute_swarm_round FROM logs WHERE event_name = ? AND oute_swarm_round IS NOT NULL AND {_KIND} = 'triagem' "
+_CYCLE_IDS = (f"SELECT oute_swarm_round FROM oute_events WHERE event_name = ? AND oute_swarm_round IS NOT NULL AND {_KIND} = 'triagem' "
               f"GROUP BY oute_swarm_round HAVING arg_max(coalesce({_ATTR % 'oute.swarm.cycle'}, ''), "
               f"[coalesce(TRY_CAST({_ATTR % 'oute.swarm.step.rev'} AS BIGINT), 0), time_unix_nano]) = ? ORDER BY oute_swarm_round")
-_CYCLE_EVENTS = (f"SELECT {_STEP_COLS} FROM logs WHERE event_name = ? AND {_KIND} = 'ciclo' AND {_ATTR % 'oute.swarm.cycle'} = ? "
+_CYCLE_EVENTS = (f"SELECT {_STEP_COLS} FROM oute_events WHERE event_name = ? AND {_KIND} = 'ciclo' AND {_ATTR % 'oute.swarm.cycle'} = ? "
                  "ORDER BY time_unix_nano, dedupe_key")
 
 
@@ -138,7 +138,7 @@ def events(con, rnd):
 
 SUBAGENT = "oute.swarm.round.subagent"
 SUBAGENT_LIMIT = 100  # linhas na página; o texto do evento tem até 300 caracteres
-_SUBAGENTS = ("SELECT time_unix_nano, body FROM logs WHERE event_name = ? AND oute_swarm_round = ? "
+_SUBAGENTS = ("SELECT time_unix_nano, body FROM oute_events WHERE event_name = ? AND oute_swarm_round = ? "
               "ORDER BY time_unix_nano, dedupe_key LIMIT ?")
 
 
@@ -170,7 +170,7 @@ def texts(con, event_ids):
     ids = sorted({e for e in event_ids if e})
     if not ids:
         return {}
-    rows = con.execute("SELECT oute_event_id, body FROM logs WHERE event_name = ? AND list_contains(?::VARCHAR[], "
+    rows = con.execute("SELECT oute_event_id, body FROM oute_events WHERE event_name = ? AND list_contains(?::VARCHAR[], "
                        "oute_event_id) ORDER BY time_unix_nano, dedupe_key", [EVENT, ids]).fetchall()
     out = {}
     for ev, body in rows:

@@ -111,6 +111,14 @@ TABLES["metrics"] = [
     ("received_at", "TIMESTAMPTZ NOT NULL"),
     ("received_unix_nano", "UBIGINT NOT NULL"),
 ]
+# Cópia dos eventos do próprio Oute (`oute.*`: sessões, rodadas, pedidos), que são poucos. As telas os leem sem limite de data,
+# e na `logs` isso trazia do disco os atributos do histórico inteiro: perto de 28 s na primeira tela depois de subir. A `logs`
+# segue sendo a fonte; esta é preenchida na mesma transação e conferida na subida (`sync_events`).
+EVENTS = "oute_events"
+EVENT_PREFIX = "oute."
+EVENT_COLUMNS = [("dedupe_key", "VARCHAR PRIMARY KEY"), ("time_unix_nano", "UBIGINT NOT NULL"), ("host_name", "VARCHAR"),
+                 ("oute_instance", "VARCHAR"), ("oute_agent", "VARCHAR"), ("oute_task_id", "VARCHAR"), ("oute_swarm_round", "VARCHAR"),
+                 ("event_name", "VARCHAR NOT NULL"), ("oute_event_id", "VARCHAR"), ("body", "VARCHAR"), ("attributes", "JSON")]
 DERIVED = {"time": "time_unix_nano", "received_at": "received_unix_nano"}
 DASH_DEADLINE_S = 50   # prazo da consulta do Dashboard (abaixo do corte de 60 s do nginx)
 DASH_TTL_S = 60        # quanto o resultado da janela vale
@@ -152,7 +160,7 @@ def _sql(table, cols):
 
 
 # todo SQL montado uma vez, só com os nomes deste módulo; os valores vão sempre em parâmetros
-SQL = {table: _sql(table, cols) for table, cols in {**TABLES, maquinas_mod.TABLE: maquinas_mod.COLUMNS}.items()}
+SQL = {table: _sql(table, cols) for table, cols in {**TABLES, EVENTS: EVENT_COLUMNS, maquinas_mod.TABLE: maquinas_mod.COLUMNS}.items()}
 
 
 def migrate(con):
@@ -182,6 +190,17 @@ def migrate_subscription(con):
                                       [cost_mod.SUBSCRIPTION_COL]).fetchall()}
     for table in (t for t in TABLES if t not in have):
         con.execute(f"ALTER TABLE {table} ADD COLUMN {cost_mod.SUBSCRIPTION_COL} VARCHAR")
+
+
+def sync_events(con):
+    """Põe na `oute_events` o que só a `logs` tem: tudo, no banco de antes dela, ou o que uma versão antiga gravou depois de uma
+    volta. Iguais em número = iguais (ela só recebe o que entrou na `logs`), então a subida normal só conta. Devolve quantos entraram."""
+    want, have = (con.execute(f"SELECT count(*) FROM {t} WHERE starts_with(event_name, ?)", [EVENT_PREFIX]).fetchone()[0] for t in ("logs", EVENTS))
+    if want == have:
+        return 0
+    names = ", ".join(c for c, _ in EVENT_COLUMNS)
+    con.execute(f"INSERT OR IGNORE INTO {EVENTS} ({names}) SELECT {names} FROM logs WHERE starts_with(event_name, ?)", [EVENT_PREFIX])
+    return want - have
 
 
 # Configuração do DuckDB (#570). O app não configurava nada: o `memory_limit` padrão é 80% da memória do container
@@ -250,6 +269,7 @@ class Store:
                 self.con.execute(sql["create"])
             migrate(self.con)
             migrate_subscription(self.con)
+            sync_events(self.con)
             repo_infer.apply(self.con)   # histórico da conversa aberta direto numa pasta (#599)
             repo_mod.apply_legacy(self.con)  # acerto único: o que sobrou sem repositório antes do corte (#617)
             prices_mod.create(self.con)  # histórico de preços (#339)
@@ -303,6 +323,8 @@ class Store:
         if new:
             self.con.execute(sql["insert"], [[r.get(c) for r in new] for c in sql["plain"]])
             self._lap("insert", t, table)
+        if table == "logs" and (events := [r for r in new if (r.get("event_name") or "").startswith(EVENT_PREFIX)]):
+            self._insert(EVENTS, events)
         return len(new), len(rows) - len(new)
 
     def ping(self):

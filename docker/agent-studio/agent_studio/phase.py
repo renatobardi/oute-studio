@@ -113,13 +113,13 @@ def _facts(con, todo):
             for c, last, task, rnd, ses, stp in _rows(con, sql, p + p)}
 
 
-def _openings(con):
+def _openings(con, table="oute_events"):
     """{id da sessão: {phase, origin, repo, number}} dos eventos de abertura. A primeira fase válida (pela hora do fato) fica."""
     phase, origin = _attr("attributes", "oute.task.phase"), _attr("attributes", "oute.task.origin")
     slug, repo = _attr("attributes", "oute.task.slug"), _attr("attributes", "oute.task.repo")
     sql = (f"SELECT oute_task_id, arg_min({phase}, time_unix_nano) FILTER (WHERE {phase} IN ({_PHASES_SQL})), "
            f"arg_min({origin}, time_unix_nano) FILTER (WHERE {phase} IN ({_PHASES_SQL})), "
-           f"any_value({repo}), any_value(regexp_extract({slug}, '^([0-9]+)-', 1)) FROM logs WHERE {_OPEN_EVENTS} GROUP BY oute_task_id")
+           f"any_value({repo}), any_value(regexp_extract({slug}, '^([0-9]+)-', 1)) FROM {table} WHERE {_OPEN_EVENTS} GROUP BY oute_task_id")
     return {t: {"phase": ph, "origin": og, "repo": rp, "number": nb or None} for t, ph, og, rp, nb in _rows(con, sql)}
 
 
@@ -234,7 +234,8 @@ def _decide(sig):
 def compute(con, todo=None):
     """Só leitura: `{conversa: {phase, origin, confidence, needs_jev, last}}` das conversas de `todo` (`None` = todas)."""
     facts = _facts(con, todo)
-    openings = _openings(con)
+    # a conta inteira (o `rebuild-state`) lê a fonte: o banco pode ser de antes da `oute_events`, e ali só se lê
+    openings = _openings(con, "logs" if todo is None else "oute_events")
     labels = _labels(openings)
     skills, actions = _skills(con, todo), _actions(con, todo)
     jev, manual = _jev(con), _manual(con)

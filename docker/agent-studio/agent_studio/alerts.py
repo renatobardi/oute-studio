@@ -423,7 +423,7 @@ def _rounds(con, at, cfg):
         SELECT host_name AS host, oute_instance AS instance, oute_swarm_round AS round, max(time_unix_nano) AS last_t,
                max(time_unix_nano) FILTER (WHERE event_name = 'oute.swarm.round.opened') AS opened_t,
                max(time_unix_nano) FILTER (WHERE event_name = 'oute.swarm.round.closed') AS closed_t
-        FROM logs
+        FROM oute_events
         WHERE starts_with(event_name, ?) AND oute_swarm_round IS NOT NULL AND time_unix_nano <= ?
         GROUP BY host_name, oute_instance, oute_swarm_round
         HAVING last_t >= ? AND opened_t IS NOT NULL AND closed_t IS NULL""", [SWARM_PREFIX, at, max(0, at - 2 * day)])
@@ -433,7 +433,7 @@ def _rounds(con, at, cfg):
     life = _series(_rows(con, f"""
         SELECT host_name AS host, oute_swarm_round AS round,
                json_extract_string(attributes, '$."{SWARM_SESSION}"') AS slug, event_name, time_unix_nano AS t
-        FROM logs
+        FROM oute_events
         WHERE event_name IN ('oute.swarm.session.spawned', 'oute.swarm.session.closed') AND time_unix_nano <= ?
           AND oute_swarm_round IN ({marks})
         ORDER BY t""", [at, *[r["round"] for r in rows]]), ("host", "round"))

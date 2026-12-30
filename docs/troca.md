@@ -22,7 +22,7 @@ O banco do servidor é muito maior, e o tempo de abrir pode ser outro. Do MacBoo
 gh api -H 'Accept: application/vnd.github.raw' repos/renatobardi/oute-studio/contents/admin/ensaiar-troca | ssh oute-server bash -s
 ```
 
-Ele baixa a última cópia do bucket e sobe o studio novo ao lado, numa rede fechada. Mede o tempo de abrir e de cada tela, confere que nenhuma tabela perdeu linha e abre o mesmo banco com a versão que está no ar, que é a prova da volta. O studio em uso segue funcionando e o bucket só é lido. No fim ele apaga só o que criou. Precisa de 7 GB de memória livre e de disco para duas vezes o banco; sem isso, para antes de começar.
+Ele baixa a última cópia do bucket e sobe o studio novo ao lado, numa rede fechada. Mede o tempo de abrir e de cada tela, reprova a que passar de 10 segundos na primeira vez ou de 5 na segunda, confere que nenhuma tabela perdeu linha e abre o mesmo banco com a versão que está no ar, que é a prova da volta. O studio em uso segue funcionando e o bucket só é lido. No fim ele apaga só o que criou. Precisa de 7 GB de memória livre e de disco para duas vezes o banco; sem isso, para antes de começar.
 
 Só troque se a última linha for `Ensaio completo: pode trocar.`
 

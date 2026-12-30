@@ -10,7 +10,7 @@ LLM do ai-memory). Nunca `desconhecida` nem `interativa`; a chamada nunca some d
 
 `aggregate` é a peça reusável (alertas #204, tray #205, tela #206 e #207); `usage` monta a resposta do `/v1/usage`.
 """
-from . import phase as phase_mod, rateio, repo as repo_mod, subscription as sub_mod, tz as tz_mod
+from . import issues as issues_mod, phase as phase_mod, rateio, repo as repo_mod, subscription as sub_mod, tz as tz_mod
 from .tabela import Col, Table, usage_cols
 from .cost import (CLAUDE_CALL_SPAN, LOG_SEVERITY_ERROR, MODEL_CALL_PARAMS, MODEL_CALL_SQL, SPAN_STATUS_ERROR,
                    SUBSCRIPTION_EXPR, SUBSCRIPTION_SQL, estimate_cost_usd, window_spans_with_cost)
@@ -53,13 +53,13 @@ TOP_SESSION_TABLE, TOP_CONVERSATION_TABLE = _top_table("session", "_topsessao"),
 # as tabelas da tela de Uso, na ordem em que o `web.py` as lê
 TABLES = (ROLE_TABLE, PHASE_TABLE, SUBSCRIPTION_TABLE, ROLE_MODEL_TABLE, ROLE_PHASE_TABLE, TOP_SESSION_TABLE, TOP_CONVERSATION_TABLE)
 NO_SUBSCRIPTION = "sem assinatura"  # a chamada que não é de assinatura nenhuma (ex.: o LLM do ai-memory), só na exibição
-KEYS = ("day", "host", "agent", "model", "conversation", "session", "role", "phase", "repo", "subscription")
+KEYS = ("day", "host", "agent", "model", "conversation", "session", "role", "phase", "repo", "subscription", *issues_mod.KEYS)
 ROLES = ("subagente", "dispatcher", "worker", "reviewer", "standalone")
 # conversation = `session.id` (a conversa do agente, CONTEXT.md), para a tela (#206);
 # session = `oute.task.id` (a sessão do `oute-task`), para a tela de sessões (#207)
 _COLS = {"host": "host_name", "agent": "oute_agent",
          "model": "model", "conversation": "session_id", "session": "oute_task_id", "role": "role", "phase": "phase",
-         "repo": repo_mod.COL, "subscription": SUBSCRIPTION_EXPR}
+         "repo": repo_mod.COL, "subscription": SUBSCRIPTION_EXPR, **{k: k for k in issues_mod.KEYS}}
 _PER_SESSION = {"role", "phase"}
 # logs não têm modelo: agrupados por modelo, caem no modelo nulo
 _LOG_MODEL = {"model": "CAST(NULL AS VARCHAR)"}
@@ -108,11 +108,14 @@ _SCOPE = ("(SELECT t.*, CASE WHEN @SUB@ THEN 'subagente' "
 
 
 def _scope(table, keys):
-    """`table` com as colunas `role` e `phase`, só quando alguma chave pede (as outras consultas não pagam a junção)."""
-    if not _PER_SESSION & set(keys):
-        return table
-    sub = {"spans": _SUB_SPAN, "logs": _SUB_LOG}.get(table, _SUB_COST)
-    return _SCOPE.replace("@SUB@", sub).replace("@TABLE@", table)
+    """`table` com as colunas `role` e `phase`, e com as da issue (`issues.SCOPE`), só quando alguma chave pede (as outras consultas
+    não pagam a junção)."""
+    if _PER_SESSION & set(keys):
+        sub = {"spans": _SUB_SPAN, "logs": _SUB_LOG}.get(table, _SUB_COST)
+        table = _SCOPE.replace("@SUB@", sub).replace("@TABLE@", table)
+    if set(issues_mod.KEYS) & set(keys):
+        table = issues_mod.SCOPE.replace("@TABLE@", table)
+    return table
 
 
 def _query(con, keys, cols, aggs, table, where, params):

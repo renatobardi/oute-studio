@@ -16,6 +16,9 @@ As medidas das máquinas ficam na `machine_samples` (uma linha por leitura, a ca
 Os eventos do próprio Oute (`event_name` que começa com `oute.`) têm uma cópia na `oute_events`, bem menor que a `logs`. Para
 sessões, rodadas e pedidos, leia dela: na `logs`, uma pergunta sem janela sobre `attributes` lê o histórico inteiro do disco.
 
+A issue de cada conversa está na `conversation_issue`, só de acréscimo: para cada `conversation` + `task`, vale a linha de maior `rule` e, nela,
+a de maior `decided_unix_nano`. `origin` diz de onde veio: `conversa` e `abertura` são medidas; `nome` e `rodada`, deduzidas.
+
 ## Janela pelo tempo do fato
 
 - Filtre pela coluna `time_unix_nano` (inteiro, nanossegundos desde 1970), não pela coluna `time` (com fuso). É a hora

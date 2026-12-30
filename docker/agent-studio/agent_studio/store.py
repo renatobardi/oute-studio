@@ -19,7 +19,7 @@ import duckdb
 if importlib.util.find_spec("pandas") is None:
     sys.modules["pandas"] = None
 
-from . import (acks as acks_mod, alerts as alerts_mod, conversations as conv_mod, cost as cost_mod, dashboard as dash_mod, decisions as decisions_mod, maquinas as maquinas_mod, marks as marks_mod, planos as planos_mod, prices as prices_mod, proposals as prop_mod,
+from . import (acks as acks_mod, alerts as alerts_mod, conversations as conv_mod, cost as cost_mod, dashboard as dash_mod, decisions as decisions_mod, issues as issues_mod, maquinas as maquinas_mod, marks as marks_mod, planos as planos_mod, prices as prices_mod, proposals as prop_mod,
                phase as phase_mod, repo as repo_mod, repo_infer, sessions as sess_mod, tools as tools_mod, tray as tray_mod, tz as tz_mod, usage as usage_mod)
 
 # (coluna, tipo) de cada tabela; `time`/`received_at` são derivadas dos *_unix_nano na gravação
@@ -264,6 +264,8 @@ class Store:
         # liga com AGENT_STUDIO_PHASE_TTL_S) e quem recebe o que foi classificado (o espelho no SurrealDB; o app liga)
         self.phase_ttl, self._phase_at, self._phase_lock = 0.0, 0.0, threading.Lock()
         self.phase_sink = lambda result: None
+        # issue da conversa (oute-studio#10): o mesmo prazo, e uma passada por vez
+        self.issue_ttl, self._issue_at, self._issue_lock = 0.0, 0.0, threading.Lock()
         with self.lock:
             for sql in SQL.values():
                 self.con.execute(sql["create"])
@@ -277,6 +279,7 @@ class Store:
             planos_mod.create(self.con)  # cadastro de planos de assinatura (#746): só de acréscimo, escrita só pela rota e pela semente
             acks_mod.create(self.con)    # acks de alerta e de decisão pendente (#537): só de acréscimo, escrita só pela rota
             phase_mod.create(self.con)   # fase da conversa (#749): a derivada, a resposta do Jev e a troca do Bardi
+            issues_mod.create(self.con)  # issue da conversa (oute-studio#10): só de acréscimo
 
     def close(self):
         with self.lock:
@@ -448,6 +451,31 @@ class Store:
                 self.phase_sink(result)
             self._phase_at = time.monotonic()
             return result
+
+    def classify_issues(self, force=False):
+        """Acha a issue das conversas novas ou com abertura nova (oute-studio#10), em lotes: a leitura roda fora da trava do escritor, e cada
+        lote grava na sua transação. A marca só anda no fim: passada interrompida recomeça, e o que já entrou não se repete. Dentro
+        de `issue_ttl` s da última não refaz, e com outra passada em curso não espera (`force`, da rotina, ignora os dois).
+        -> `True` se tudo o que chegou está lido."""
+        if not self._issue_lock.acquire(blocking=force):
+            return False
+        try:
+            if not force and self.issue_ttl > 0 and self._issue_at and time.monotonic() - self._issue_at < self.issue_ttl:
+                return True
+            keys, upto = self.read_free(issues_mod.pending, "issue")
+            for i in range(0, len(keys), issues_mod.BATCH):
+                result = self.read_free(lambda con, part=keys[i:i + issues_mod.BATCH]: issues_mod.compute(con, part), "issue")
+                self.transact(lambda con, r=result: issues_mod.save(con, r, time.time_ns()))
+            self.transact(lambda con: issues_mod.advance(con, upto))
+            self._issue_at = time.monotonic()
+            return True
+        finally:
+            self._issue_lock.release()
+
+    def issues(self, from_ns, to_ns, prices, tz=tz_mod.UTC, repo=None, paid=False):
+        """Leitura do `/v1/issues` (oute-studio#10), fora da trava do escritor. `complete` = `False` enquanto a rotina ainda lê o histórico."""
+        complete = self.classify_issues()
+        return {"complete": complete, **self.read_free(lambda con: issues_mod.report(con, from_ns, to_ns, prices, tz, repo, paid), "issues")}
 
     def usage(self, from_ns, to_ns, prices, tz=tz_mod.UTC, repo=None, paid=False, sub=None):
         """Leitura do `/v1/usage` (#203), fora da trava do escritor (#570). `repo` (#528), `paid` (#531, custo

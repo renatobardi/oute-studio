@@ -13,6 +13,7 @@ from .store import Store
 from .surreal import Surreal
 from . import telemetry
 
+STARTUP_FAILURE = 3    # o código do uvicorn.run quando o servidor não chega a subir (porta tomada)
 MARK_TOKEN_MIN = 32  # tamanho mínimo da credencial de marcação (#577)
 
 
@@ -111,10 +112,12 @@ def main():
                      ingest_slots=int(os.environ.get("AGENT_STUDIO_INGEST_SLOTS", app_mod.INGEST_SLOTS)),
                      ingest_wait=float(os.environ.get("AGENT_STUDIO_INGEST_WAIT_S", app_mod.INGEST_WAIT_S)),
                      ready_max_write_age=float(os.environ.get("AGENT_STUDIO_READY_MAX_WRITE_AGE_S", app_mod.READY_MAX_WRITE_AGE_S)))
-    uvicorn.run(app, host=os.environ.get("AGENT_STUDIO_BIND", "0.0.0.0"),
-                port=int(os.environ.get("AGENT_STUDIO_PORT", "8430")),
-                workers=1, access_log=False, log_config=None)
-    return 0
+    server = uvicorn.Server(uvicorn.Config(app, host=os.environ.get("AGENT_STUDIO_BIND", "0.0.0.0"),
+                                           port=int(os.environ.get("AGENT_STUDIO_PORT", "8430")),
+                                           workers=1, access_log=False, log_config=None))
+    app.state.parando = lambda: server.should_exit  # o canal ao vivo (SSE) se fecha na parada, senão ela esperaria por ele
+    server.run()
+    return 0 if server.started else STARTUP_FAILURE
 
 
 if __name__ == "__main__":

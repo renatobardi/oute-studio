@@ -2,6 +2,20 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
+## 1.4.0 (30/12/2026)
+
+O studio passa a saber, em memória, o que cada sessão está fazendo agora, e a avisar o navegador quando isso muda. É a base da página Pulso, que vem na próxima versão: nesta, nenhuma tela muda.
+
+- `GET /pulso/eventos` é um canal aberto (SSE), com o login das páginas: uma foto do estado ao conectar, um fato a cada mudança e uma batida a cada 15 segundos.
+- `GET /v1/pulso` devolve a mesma foto em JSON, com a credencial de leitura.
+- De cada sessão saem o estado (usando ferramenta, esperando você, erro, pensando ou quieta), a ferramenta, o tipo de trabalho e os tokens. Prompt, comando, caminho e resultado nunca saem.
+- O atraso continua sendo o do coletor: até uns 15 segundos.
+- Cabem 8 telas abertas ao mesmo tempo. Quem não consegue ler a tempo perde os fatos do meio e recebe uma foto nova.
+- Se o Pulso falhar, a gravação e a resposta ao coletor não mudam. Ao subir, ele se refaz com os últimos 15 minutos do banco.
+- Quem põe um proxy na frente precisa deixar `/pulso/eventos` passar sem buffer e com prazo de leitura acima de 30 segundos.
+
+**No servidor:** ainda não instalada.
+
 ## 1.3.0 (29/12/2026)
 
 A página **Issues**, no grupo Análise: quanto cada issue gastou, e em quê.

@@ -2,6 +2,8 @@
    pela cor: a legenda, a dica (<title>) e a tabela trazem o nome e o valor. `p.parts` = as fatias do `issues_tela._split`. #}
 {% macro cor(key) %}<svg class="amostra" viewBox="0 0 8 8" aria-hidden="true"><rect class="e-{{ key }}" width="8" height="8"/></svg>{% endmacro %}
 {% macro legenda(keys, labels) %}<div class="legenda">{% for k in keys %}<span>{{ cor(k) }}{{ labels[k] }}</span>{% endfor %}</div>{% endmacro %}
+{# a barra do épico, na escala do maior: `r.stages` em proporção a `topo` #}
+{% macro barra(r, topo, labels) %}<svg class="barra-svg" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true">{% set ns = namespace(x=0) %}{% for k in ("escrever", "corrigir", "auditar") if topo and r.stages.get(k) %}<rect class="e-{{ k }}" x="{{ '%.2f'|format(ns.x) }}" y="0" width="{{ '%.2f'|format(r.stages[k] / topo * 100) }}" height="14"/>{% set ns.x = ns.x + r.stages[k] / topo * 100 %}{% endfor %}</svg>{% endmacro %}
 {% macro partes(parts, labels) %}{% for x in parts %} · {{ labels[x.key] }} {{ x.usd|usd2 }}{% endfor %}{% endmacro %}
 
 {% macro por_dia(d, labels) %}

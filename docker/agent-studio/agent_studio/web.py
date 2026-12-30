@@ -946,12 +946,16 @@ def mount(app, store, auth, config, tel, window, surreal=None):
             repos, failed = await read(request, "repositórios das issues", store.repos, from_ns, to_ns)
             if failed:
                 return failed
-        data = await run_in_threadpool(issues_tela.build, raw, filters)
-        (t,), keep = table_ctx(q, "/issues", (issues_tela.TABLE, state, data["rows"]))
-        views_ = [(name, "/issues" + ("?" + urlencode(pairs) if pairs else ""), now) for name, pairs, now in issues_tela.views(loading_mod.pairs(q), q)]
-        clear = [(k, v) for k, v in loading_mod.pairs(q) if k not in issues_tela.PARAMS and k != "pag"]
+        data = await run_in_threadpool(issues_tela.build, raw, filters, repo)
+        (t,), keep = table_ctx(q, "/issues", (issues_tela.TABLE, state, data["epics"] if data["mode"] == "epico" else data["rows"]))
+        if data["mode"] == "epico":
+            issues_tela.sort_parts(t.rows, state)
+        own = [(k, filters[k]) for k in ("visao", "epico") if filters[k]]
+        views_ = [(name, "/issues" + ("?" + urlencode(pairs) if pairs else ""), now) for name, pairs, now in issues_tela.views(loading_mod.pairs(q), q, data["github"], data["mode"])]
+        link = lambda drop, **new: "/issues?" + urlencode([*((k, v) for k, v in loading_mod.pairs(q) if k not in (*drop, *new, "pag")), *new.items()])   # noqa: E731
         return page(request, "issues.html", d=data, t=t, keep=keep, f=filters, complete=raw["complete"], views=views_, labels=issues_tela.LABELS,
-                    stages=issues_tela.STAGES, sources=issues_tela.SOURCES, rounds=issues_tela.ROUNDS, clear_url="/issues" + ("?" + urlencode(clear) if clear else ""),
+                    stages=issues_tela.STAGES, sources=issues_tela.SOURCES, rounds=issues_tela.ROUNDS, own=own, clear_url=link(issues_tela.PARAMS),
+                    epic_url=lambda key: link(issues_tela.PARAMS, visao="epico", epico=key), no_epic_url=link((), visao="lista", epico=issues_tela.NO_EPIC),
                     from_ns=from_ns, to_ns=to_ns, windows=WINDOWS, repo=repo, repos=repos, **period(q, from_ns, to_ns, config.tz))
 
     # ------------------------------------------------ pedidos do canal de aprovação (#208): só leitura

@@ -6,11 +6,11 @@
 #   3. mede o tempo de abrir e de cada tela (até 10 s na primeira vez e 5 s na segunda), grava uma leitura de máquina e confere que nenhuma tabela perdeu linha
 #   4. abre o mesmo banco com a versão que está no ar: é a prova da volta
 # No fim apaga só o que ele criou: os containers, a rede e o volume com `studio-ensaio-` no nome. Do bucket, só lê.
-# Uso: ensaiar-troca [versão]   (sem ela, a 1.3.0)
+# Uso: ensaiar-troca [versão]   (sem ela, a 1.5.0)
 set -euo pipefail
 
 principal() {
-  local versao="${1:-1.3.0}" repo=ghcr.io/renatobardi/oute-studio
+  local versao="${1:-1.5.0}" repo=ghcr.io/renatobardi/oute-studio
   local surreal="surrealdb/surrealdb:v3.3.0@sha256:681c6c22c287421b5c7d99e0fde79b6e0d32c36c1ddeaab2762a1661cb04cd20"
   local env_file="${OUTE_HOME:-$HOME/.oute}/agent.env" bucket img antiga lista nome bytes livre memoria t0 falhas=0 rc
   local py=/opt/agent-studio/venv/bin/python dados=/data/agent-studio
@@ -145,6 +145,10 @@ except OSError as e:
 sys.exit(bool(ruim))
 P
   docker stop -t 60 "$ID-novo" >/dev/null </dev/null
+  # por que um gasto ficou sem issue (1.5.0 em diante): só leitura e só percentuais. É informação: se falhar, não reprova a troca
+  if docker run --rm --network none --name "$ID-conta" --memory "${ENSAIO_MEM:-6g}" -v "$ID:$dados" -e PYTHONPATH=/opt/agent-studio/app --entrypoint "$py" "$img" \
+    -m agent_studio.pistas "$dados/agent-studio.duckdb" >"$TMP/pistas" 2>/dev/null </dev/null; then sed 's/^/       /' "$TMP/pistas"
+  else echo "nota: esta versão não mede os motivos do sem issue"; fi
   conta >"$TMP/depois" || die "o banco não abre depois do studio novo"
   awk 'NR == FNR { antes[$1] = $2; next } { depois[$1] = $2 }
        END { for (t in antes) { if (!(t in depois) || depois[t] < antes[t]) { print "FALTA  " t ": " antes[t] " linhas viraram " depois[t] + 0; ruim = 1 } else n++ }

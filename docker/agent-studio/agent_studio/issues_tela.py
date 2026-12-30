@@ -9,13 +9,19 @@ Os filtros valem para tudo o que a página mostra, por isso números, gráficos 
 Sem filtro, o total é o da página Uso: issues, conversas sem issue e, no custo pago, a mensalidade dos dias sem uso.
 **Auditorias** = conversas de auditoria da issue na janela (o kit abre uma por volta; a que caiu e recomeçou conta de novo). Não muda com `etapa`
 nem com `modelo`.
+
+**Com o retrato do GitHub** (`retratos.py`, oute-studio#12) entram o título, o estado e o épico:
+- **Por épico** (`visao=epico`, a de abertura quando há épico): cada épico com tudo o que está abaixo, também o que não gastou nada. O total dele é a
+  soma do que aparece mais o dele próprio. Com filtro, a linha diz quantas das issues entraram.
+- **PR que fecha várias issues:** o que é dele (correção e auditoria) se divide por igual entre elas; a escrita, só com as que não têm sessão de
+  escrita própria. A conversa que só sabia o PR ganha a issue por aqui, como deduzida. Nenhuma chamada conta duas vezes.
 """
 import datetime as dt
 import math
 import re
 
-from . import issues as issues_mod, rateio
-from .tabela import Col, Table
+from . import issues as issues_mod, rateio, retratos
+from .tabela import Col, Table, _sort
 
 STAGES = issues_mod.STAGES
 LABELS = {"escrever": "Escrever", "corrigir": "Corrigir", "auditar": "Auditar", "resto": "Sem issue"}
@@ -24,23 +30,35 @@ ROUNDS = ("1", "2", "4", "7")
 SEARCH_MAX = 100
 TOP, LOOSE = 8, 10
 BANDS = ((0, 0, "nenhuma"), (1, 1, "1"), (2, 3, "2 e 3"), (4, 6, "4 a 6"), (7, None, "7 ou mais"))
-PARAMS = ("etapa", "modelo", "origem", "voltas", "busca")
+PARAMS = ("etapa", "modelo", "estado", "origem", "voltas", "busca", "epico")
+STATES = ("aberta", "fechada")
+VIEW_MODES = ("epico", "lista")
+NO_EPIC = "nenhum"      # `epico=nenhum`: só as issues que não estão em épico
+_EPIC = re.compile(r"[A-Za-z0-9_.-]{1,100}#[1-9][0-9]{0,8}\Z")
 
-TABLE = Table([Col("issue", "text", lambda r: (r["repo"] or "", r["number"])),
+TABLE = Table([Col("issue", "text", lambda r: (r["repo"] or "", r["number"])), Col("estado", "text", lambda r: r["state"]),
                *[Col(s, "num", lambda r, s=s: r["stages"].get(s)) for s in STAGES],
-               Col("auditorias", "num", lambda r: r["audits"]), Col("total", "num", lambda r: r["usd"]), Col("ultimo", "time", lambda r: r["last_day"])],
+               Col("auditorias", "num", lambda r: r["audits"]), Col("total", "num", lambda r: r["usd"] or None), Col("ultimo", "time", lambda r: r["last_day"])],
               default=("total", "desc"))
-# visões prontas: (nome, o que ela muda na URL)
+# visões prontas: (nome, o que ela muda na URL). As segundas, só com o retrato do GitHub
 VIEWS = (("Mais caras", {}), ("Muitas voltas", {"voltas": "4", "ord": "auditorias", "dir": "desc"}), ("Número deduzido", {"origem": issues_mod.DEDUCED}))
+VIEWS_GITHUB = (("Por épico", {"visao": "epico"}), *((n, {"visao": "lista", **c}) for n, c in VIEWS[:2]),
+                ("Abertas com gasto", {"visao": "lista", "estado": "aberta"}), (VIEWS[2][0], {"visao": "lista", **VIEWS[2][1]}))
 
 
 def parse(q):
     """Os filtros da URL, ou `ValueError` (400) para o que está fora da lista."""
-    f = {k: q.get(k, "").strip() for k in PARAMS}
+    f = {k: q.get(k, "").strip() for k in (*PARAMS, "visao")}
     if f["etapa"] and f["etapa"] not in STAGES:
         raise ValueError("etapa inválida: use escrever, corrigir ou auditar")
     if f["origem"] and f["origem"] not in SOURCES:
         raise ValueError("origem inválida: use medida ou deduzida")
+    if f["estado"] and f["estado"] not in STATES:
+        raise ValueError("estado inválido: use aberta ou fechada")
+    if f["visao"] and f["visao"] not in VIEW_MODES:
+        raise ValueError("visão inválida: use epico ou lista")
+    if f["epico"] and f["epico"] != NO_EPIC and not _EPIC.match(f["epico"]):
+        raise ValueError("épico fora do formato repositório#número")
     if f["voltas"] and f["voltas"] not in ROUNDS:
         raise ValueError("número de auditorias inválido")
     if len(f["busca"]) > SEARCH_MAX or len(f["modelo"]) > 200:
@@ -59,31 +77,71 @@ def _matches(row, text):
     text = text.lower()
     if num := re.fullmatch(r"#?([0-9]+)", text):
         return int(num[1]) == row["number"] or int(num[1]) in row["prs"]
-    return text in f"{row['title'] or ''} {row['name'] or ''} {row['issue']}".lower()
+    return text in f"{row['title'] or ''} {row['name'] or ''} {row['issue']} {' '.join(row['labels'])}".lower()
 
 
 def _source(got):
     return issues_mod.DEDUCED if issues_mod.DEDUCED in got else issues_mod.MEASURED
 
 
-def _rows(fine, known):
-    """Uma linha por issue, com os fatos dela."""
+def _by_pr(fine, prs, known):
+    """Os fatos com o que o retrato dos PRs sabe: a issue da conversa que só tinha o PR, e a divisão do PR que fecha várias."""
+    closing = {}
+    for (repo, num), p in prs.items():
+        if p["state"] != "closed" and len(p["closes"]) > 1:
+            for n in p["closes"]:
+                closing.setdefault(f"{repo}#{n}", []).append((num, [f"{repo}#{m}" for m in p["closes"]]))
+    out = []
+    for f in fine:
+        issue, targets, num = f["issue"], [f["issue"]], f["pr"]
+        p = prs.get((f["repo"], num)) if num and issue != rateio.NO_USE else None
+        if p and p["state"] != "closed":
+            ids = [f"{f['repo']}#{n}" for n in p["closes"] or (p["refs"] if len(p["refs"]) == 1 else ())]
+            if ids and (issue is None or issue in ids):
+                targets = ids if issue is None or f["stage"] != "escrever" else [issue, *(i for i in ids if i != issue and i not in known)]
+        elif issue and f["stage"] == "escrever" and len(closing.get(issue, ())) == 1:
+            num, ids = closing[issue][0]
+            targets = [issue, *(i for i in ids if i != issue and i not in known)]
+        if targets == [issue]:
+            out.append(f)
+            continue
+        for k, target in enumerate(targets):   # as contagens vão inteiras para a primeira: só o dólar se divide
+            out.append({**f, "issue": target, "source": f["source"] or issues_mod.DEDUCED, "usd": f["usd"] / len(targets), "shared": num if len(targets) > 1 else None,
+                        **({} if k == 0 else {"calls": 0, "unpriced": 0})})
+    return out
+
+
+def _blank(key, node, info=None):
+    """A linha de uma issue sem gasto. `node` = o retrato dela, ou `None`."""
+    repo, number = issues_mod.split_id(key)
+    info = info or {"name": None, "prs": []}
+    return {"issue": key, "repo": repo, "number": number, **info, "title": (node and node["title"]) or title(info["name"]), "github": node and node["github"],
+            "state": node and node["state"], "labels": node["labels"] if node else [], "audits": 0, "source": None, "shared": [], "stages": {}, "usd": 0, "last_day": None,
+            "unpriced": 0}
+
+
+def _rows(fine, known, nodes, prs):
+    """Uma linha por issue com gasto, com os fatos dela."""
+    of_issue = {}
+    for (repo, num), p in prs.items():
+        for n in p["closes"]:
+            of_issue.setdefault(f"{repo}#{n}", set()).add(num)
     out = {}
     for f in fine:
         if f["issue"] is None or f["issue"] == rateio.NO_USE:
             continue
         r = out.get(f["issue"])
         if r is None:
-            repo, number = issues_mod.split_id(f["issue"])
-            info = known.get(f["issue"], {"name": None, "prs": []})
-            r = out[f["issue"]] = {"issue": f["issue"], "repo": repo, "number": number, **info, "title": title(info["name"]), "facts": [],
-                                   "audited": set(), "sources": set()}
+            r = out[f["issue"]] = {**_blank(f["issue"], nodes.get(f["issue"]), known.get(f["issue"])), "facts": [], "audited": set(), "sources": set(), "split": set()}
+            r["prs"] = sorted({*r["prs"], *of_issue.get(f["issue"], ())})
         r["facts"].append(f)
         r["sources"].add(f["source"])
+        if f.get("shared"):
+            r["split"].add(f["shared"])
         if f["stage"] == "auditar":
             r["audited"].add(f["conversation"])
     for r in out.values():
-        r["audits"], r["source"] = len(r.pop("audited")), _source(r.pop("sources"))
+        r["audits"], r["source"], r["shared"] = len(r.pop("audited")), _source(r.pop("sources")), sorted(r.pop("split"))
     return list(out.values())
 
 
@@ -151,20 +209,73 @@ def _loose(rest):
     return sorted(({"conversation": c, "usd": v} for c, v in acc.items() if v > 0), key=lambda r: (-r["usd"], r["conversation"]))[:LOOSE]
 
 
-def build(data, f):
-    """Tudo o que a página mostra com os filtros `f` (do `parse`). `data` = `store.issues_fine`."""
-    fine = data["fine"]
+def _below(key, down):
+    """A issue e tudo o que está abaixo dela."""
+    out, todo = [], [key]
+    while todo:
+        k = todo.pop()
+        out.append(k)
+        todo += down.get(k, ())
+    return out
+
+
+def _epics(rows, f, repo, nodes, up, down):
+    """Os épicos de cima, cada um com `parts` (as linhas de baixo, na mesma forma) e `own` (o gasto dele próprio). O total é a soma do que está à vista."""
+    spent = {r["issue"]: r for r in rows}
+    free = not (f["etapa"] or f["modelo"] or f["origem"] or f["voltas"])   # só estes exigem gasto
+
+    def shown(key):
+        node = nodes[key]
+        return free and (not repo or issues_mod.split_id(key)[0] == repo) and (not f["estado"] or node["state"] == f["estado"]) \
+            and (not f["busca"] or _matches(_blank(key, node), f["busca"]))
+
+    def make(key):
+        own, parts = spent.get(key), [p for p in map(make, down.get(key, ())) if p]
+        if not own and not parts and not shown(key):
+            return None
+        row = own or _blank(key, nodes[key])
+        if key not in down:
+            return {**row, "parts": None}
+        all_ = [*parts, *([row] if own else [])]
+        stages = {s: sum(p["stages"].get(s) or 0 for p in all_) for s in STAGES if any(s in p["stages"] for p in all_)}
+        under = _below(key, down)[1:]
+        return {**row, "parts": parts, "own": own, "stages": stages, "usd": sum(p["usd"] for p in all_), "audits": sum(p["audits"] for p in all_),
+                "last_day": max((p["last_day"] for p in all_ if p["last_day"]), default=None), "unpriced": sum(p["unpriced"] for p in all_),
+                "below": len(under), "closed": sum(nodes[k]["state"] == "fechada" for k in under), "seen": sum((p.get("seen") or 0) + 1 for p in parts)}
+
+    tops = [f["epico"]] if f["epico"] in down else [k for k in down if k not in up] if not f["epico"] else []
+    got = [e for e in map(make, tops) if e]
+    # sem filtro, o épico fechado em que nada se gastou no período fica de fora
+    return [e for e in got if e["usd"] or e["state"] != "fechada" or f["epico"] or f["estado"] or f["busca"]]
+
+
+def sort_parts(epics, state):
+    """As partes na mesma ordem da tabela, em todos os níveis."""
+    for e in epics:
+        if e["parts"]:
+            e["parts"] = sort_parts(_sort(e["parts"], TABLE.cols[state.order], state.direction), state)
+    return epics
+
+
+def build(data, f, repo=""):
+    """Tudo o que a página mostra com os filtros `f` (do `parse`). `data` = `store.issues_fine`; `repo` = o da URL."""
+    fine = _by_pr(data["fine"], data["prs"], data["known"])
+    nodes, up, down = retratos.tree(data["issues"])
+    mode = f["visao"] or ("epico" if down else "lista")
+    inside = set(_below(f["epico"], down)) if f["epico"] and f["epico"] != NO_EPIC else None
     models = sorted({x["model"] for x in fine if x["model"] and x["model"] != rateio.NO_USE} | ({f["modelo"]} if f["modelo"] else set()))
     keep = lambda x: (not f["etapa"] or x["stage"] == f["etapa"]) and (not f["modelo"] or x["model"] == f["modelo"])   # noqa: E731
     rows = []
-    for r in _rows(fine, data["known"]):
+    for r in _rows(fine, data["known"], nodes, data["prs"]):
         facts = [x for x in r["facts"] if keep(x)]
-        if not facts or (f["origem"] and r["source"] != f["origem"]) or (f["voltas"] and r["audits"] < int(f["voltas"])) or (f["busca"] and not _matches(r, f["busca"])):
+        if not facts or (f["origem"] and r["source"] != f["origem"]) or (f["voltas"] and r["audits"] < int(f["voltas"])) or (f["busca"] and not _matches(r, f["busca"])) \
+                or (f["estado"] and r["state"] != f["estado"]) or (inside is not None and r["issue"] not in inside) \
+                or (f["epico"] == NO_EPIC and (r["issue"] in up or r["issue"] in down)):
             continue
         stages = _stages(facts)
         rows.append({**r, "facts": facts, "stages": stages, "usd": sum(stages.values()), "last_day": max(x["day"] for x in facts).isoformat(),
                      "unpriced": sum(x["unpriced"] for x in facts)})
-    by_issue = bool(f["origem"] or f["voltas"] or f["busca"])
+    by_issue = bool(f["origem"] or f["voltas"] or f["busca"] or f["estado"] or f["epico"])
     rest = [] if by_issue else [x for x in fine if x["issue"] is None and keep(x)]
     idle = [] if by_issue or f["etapa"] or f["modelo"] else [x for x in fine if x["issue"] == rateio.NO_USE]
     facts = [x for r in rows for x in r["facts"]]
@@ -175,18 +286,27 @@ def build(data, f):
     ranked = sorted(rows, key=lambda r: (-r["usd"], r["issue"]))
     for r in rows:
         r.pop("facts")
+    closed = [r["usd"] for r in rows if r["state"] == "fechada"]
+    epics = _epics(rows, f, repo, nodes, up, down) if mode == "epico" else []
+    under = _below(f["epico"], down)[1:] if inside is not None and f["epico"] in nodes else []
     return {"rows": rows, "models": models, "by_issue": by_issue, "any": bool(fine), "stages": spent, "issues_usd": issues_usd, "total": total,
             "rest": {"usd": rest_usd, "calls": sum(x["calls"] for x in rest), "idle_usd": idle_usd, "loose": _loose(rest)},
             "mean": issues_usd / len(rows) if rows else None, "review_share": (spent["corrigir"] + spent["auditar"]) / issues_usd if issues_usd else None,
             "rest_share": rest_usd / total if total and not by_issue else None, "deduced": sum(r["source"] == issues_mod.DEDUCED for r in rows),
             "unpriced": sum(x["unpriced"] for x in everything), "estimated": any(x["estimated"] for x in everything),
-            "days": _days(facts, [*rest, *idle]), "top": _bars(ranked[:TOP]), "bands": _bands(rows)}
+            "days": _days(facts, [*rest, *idle]), "top": _bars(ranked[:TOP]), "bands": _bands(rows),
+            "github": bool(nodes), "mode": mode, "epics": epics, "no_epic": [r for r in ranked if r["issue"] not in up and r["issue"] not in down],
+            "closed": {"n": len(closed), "mean": sum(closed) / len(closed) if closed else None},
+            "epic": {**_blank(f["epico"], nodes[f["epico"]]), "below": len(under), "closed": sum(nodes[k]["state"] == "fechada" for k in under)}
+            if inside is not None and f["epico"] in nodes else None}
 
 
-def views(pairs, q):
+def views(pairs, q, github=False, mode="lista"):
     """As visões prontas como links: `[(nome, query, atual?)]`. Mudam os filtros de issue e a ordem; a janela, o repositório, o custo, a etapa e o
     modelo ficam."""
-    own = ("origem", "voltas", "busca", "ord", "dir", "pag")
+    own = ("origem", "voltas", "busca", "estado", "epico", "visao", "ord", "dir", "pag")
     base = [(k, v) for k, v in pairs if k not in own]
     now = {k: q.get(k) for k in own if q.get(k) and k != "pag"}
-    return [(name, [*base, *change.items()], now == change) for name, change in VIEWS]
+    if github:
+        now["visao"] = mode
+    return [(name, [*base, *change.items()], now == change) for name, change in (VIEWS_GITHUB if github else VIEWS)]

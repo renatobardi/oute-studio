@@ -427,6 +427,10 @@ O Uso e o `GET /v1/usage` passam a responder onde os tokens de cada sessão fora
 - **Custo:** o do `usage.aggregate`, com as chaves `issue`, `issue_source` e `stage`. Issues, "sem issue" e, no custo pago, os dias sem uso somam o total.
 - **`GET /v1/issues`:** janela do `/v1/usage`, `repo=` e `custo=pago`; credencial de leitura.
 - **Página `/issues` (1.3.0, `issues_tela.py`):** parte do mesmo corte fino (`issues.fine`, com a conversa). `etapa` e `modelo` escolhem chamadas; `origem`, `voltas` (mínimo de auditorias) e `busca` escolhem issues e tiram da conta o que não tem issue. Números, gráficos e tabela somam sempre igual; sem filtro, é o total de `/uso`. Auditorias = conversas de auditoria da issue na janela. Cada visão pronta é um endereço com filtros e ordem.
+- **Título, estado e épico (1.5.0, oute-studio#12, `retratos.py`):** o studio segue sem credencial do GitHub. O oute-kit 1.17 manda `oute.issue.snapshot` e `oute.pr.snapshot`; vale o mais novo de cada número, lido da `oute_events`, e nada novo é gravado. Mãe sem retrato vira um nó sem título, ciclo é cortado na menor issue, e a issue que mudou de mãe conta só na atual.
+- **Épico:** o total é a soma do que está abaixo mais o do próprio épico, sempre a partir das mesmas linhas da lista. Com filtro, a linha diz quantas issues entraram. `visao=epico|lista`, `epico=<repo>#<n>` (ou `nenhum`) e `estado=` ficam no endereço.
+- **PR que fecha várias issues:** correção e auditoria se dividem por igual entre as que ele fecha; a escrita, só com as que não têm sessão própria. A conversa que só sabe o PR ganha a issue dele como deduzida. É só na leitura da página: `conversation_issue` e `GET /v1/issues` não mudam.
+- **Medir antes de mudar a regra (`pistas.py`):** o ensaio da troca mostra os motivos do "sem issue" e o acerto do número da pasta. A regra da pasta só entra se o acerto no banco real sustentar.
 - **Medido** com dados gerados (1,6 milhão de spans, 900 mil logs, 12 mil conversas, 700 issues, 2 threads): histórico lido em 11 s, passada seguinte em 0,1 s, 30 dias em 0,8 s e 90 dias em 2,2 s.
 - **Código:** `agent_studio/issues.py`. Teste: `tests/agent-studio-issues.test.sh`.
 

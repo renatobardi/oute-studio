@@ -2,6 +2,16 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
+## 1.8.2 (30/12/2026)
+
+O studio não abre mais uma versão nova com o estilo da antiga.
+
+- O endereço do estilo e dos scripts do Pulso muda quando o conteúdo muda. Antes ele era sempre o mesmo, e o navegador podia usar a cópia guardada: o Pulso aparecia sem o grafo.
+- O navegador confere os outros arquivos a cada página, e só baixa de novo o que mudou.
+- No Pulso, a pergunta de rodada com mais de um dia não prende mais a coordenadora nem vira a "Maior trava". Ela continua no grafo por até sete dias, e nos avisos até ser respondida.
+
+**No servidor:** ainda não instalada.
+
 ## 1.8.1 (30/12/2026)
 
 O dia da ida para o LXC vira três comandos, em `admin/trocar-lxc`: `leva`, `coletor` e `volta`.

@@ -17,7 +17,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true,"historyCacheSize":0,"refreshOnHistoryMiss":true}'>
 <title>{% block title %}Agent Studio{% endblock %}</title>
-<link rel="stylesheet" href="/static/studio.css">
+<link rel="stylesheet" href="{{ estatico["studio.css"] }}">
 <script src="/static/htmx.min.js" defer></script>
 {% if authed|default(false) %}<script src="/static/loading.js" defer></script>{% endif %}
 {% block head %}{% endblock %}

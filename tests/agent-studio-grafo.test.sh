@@ -290,6 +290,13 @@ post(app, [prompt(R.t, "coord")], COORD)
 post(app, [log(R.t, "oute.swarm.round.asked", {"oute.swarm.round": "r1"}, None)], HOST)
 nos, ligas = grafo(app)
 check("pergunta da rodada: da coordenadora, deduzida", ligas["ASKS|run:coord|gate:rodada:r1"]["origin"] == "inferred" and nos["gate:rodada:r1"]["data"]["type"] == "question")
+post(app, [canal(R.t, "proposed", "p-2", **{"oute.canal.sessao": "c1"}), prompt(R.t, "c1")], HOST)
+R.anda(25 * 3600)
+post(app, [prompt(R.t, "coord")], COORD)
+nos, ligas = grafo(app)
+check("pergunta de mais de um dia: segue à vista, sem prender a coordenadora que já voltou a trabalhar",
+      nos["gate:rodada:r1"]["status"] == "waiting" and nos["run:coord"]["status"] == "running" and not any(i.startswith("ASKS|run:coord") for i in ligas))
+check("o pedido de mais de um dia continua prendendo a sessão dele", "ASKS|run:c1|gate:p-2" in ligas and nos["run:c1"]["status"] == "waiting")
 
 check("o texto-sentinela não aparece em nada que saiu", len(vistas) > 50 and not any(SEGREDO in v for v in vistas))
 PY

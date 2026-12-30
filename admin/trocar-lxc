@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# O dia em que o studio vai para o LXC, na parte que roda no servidor (docs/lxc.md). Roda no terminal do servidor, de
+# ~/oute-studio, porque pede a senha do sudo. Um passo por vez:
+#   admin/trocar-lxc leva      cópia de segurança, para o studio antigo, leva o banco e sobe o novo. Se algo falha, o antigo volta sozinho
+#   admin/trocar-lxc coletor   depois do endereço virado: o coletor deste servidor passa a usar o endereço da rede privada
+#   admin/trocar-lxc volta     põe o studio antigo de volta, com o banco dele
+# Nada é apagado: o studio antigo e o SurrealDB dele ficam parados, e a pasta do DuckDB de hoje só é lida.
+set -euo pipefail
+
+RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+NOVO="$RAIZ/scripts/oute-studio"
+AGENTE="${OUTE_AGENT_DIR:-$HOME/oute-agent}"; ANTIGO="$AGENTE/scripts/oute"
+HORA="${OUTE_HOME:-$HOME/.oute}/troca-lxc.hora"
+TIMER=oute-studio-deploy
+export PATH="$PATH:/snap/bin"
+# o que vale é o .env de cada pasta, não o ambiente de quem chamou
+unset OUTE_AGENT_STUDIO OUTE_STUDIO_LXC
+
+die() { echo "PAREI: $*" >&2; exit 1; }
+diz() { echo ">> $*"; }
+valor() { sed -n "s/^[[:space:]]*$1=//p" "$2" 2>/dev/null | sed "s/[[:space:]]*#.*//; s/^[\"']//; s/[\"']\$//" | tail -1; }
+de_pe() { [[ -n "$(docker ps -q -f "name=^$1\$" -f status=running </dev/null)" ]]; }
+no_lxc() { lxc exec "$LXC" -T -- "$@" </dev/null; }
+para_deploy() {
+  sudo systemctl stop "$TIMER.timer"
+  # uma passada em curso subiria o studio novo no meio da troca
+  local _; for _ in $(seq 60); do sudo systemctl is-active -q "$TIMER.service" || return 0; sleep "${TROCA_ESPERA:-10}"; done
+  die "o deploy automático não terminou; tente de novo daqui a pouco"
+}
+espera() {   # <o que> <comando…>: até 10 minutos
+  local o="$1" _; shift
+  for _ in $(seq 60); do if "$@"; then return 0; fi; sleep "${TROCA_ESPERA:-10}"; done
+  echo "$o não respondeu" >&2; return 1
+}
+novo_pronto() { [[ "$(curl -s -o /dev/null -m 10 -w '%{http_code}' "http://$ONDE/readyz" || true)" == 200 ]]; }
+saudavel() { [[ "$(docker inspect -f '{{.State.Health.Status}}' "$1" </dev/null 2>/dev/null)" == healthy ]]; }
+
+desfaz() {
+  local rc=$?
+  trap - EXIT; trap '' INT TERM HUP
+  [[ $rc != 0 ]] || return 0
+  echo "PAREI: algo falhou acima. Voltando o studio antigo..." >&2
+  "$NOVO" down </dev/null >/dev/null 2>&1 || echo "aviso: não parei o studio novo" >&2
+  if docker start oute-agent-studio </dev/null >/dev/null && espera "o studio antigo" saudavel oute-agent-studio; then
+    echo "O studio antigo está no ar de novo. O deploy automático do novo ficou parado. Mande esta saída." >&2
+  else echo "O STUDIO ANTIGO NÃO VOLTOU: mande esta saída agora." >&2; fi
+  exit "$rc"
+}
+
+leva() {
+  local pasta inicio
+  de_pe oute-agent-studio || die "o studio antigo não está de pé: nada mudou"
+  pasta="$(valor OUTE_AGENT_STUDIO_DIR "$AGENTE/.env")"
+  [[ "$pasta" == /* ]] || die "não achei OUTE_AGENT_STUDIO_DIR em $AGENTE/.env: nada mudou"
+  ONDE="$(no_lxc sed -n 's/^STUDIO_PUBLICAR=//p' /opt/app/.env)" || die "o LXC $LXC não responde: nada mudou"
+  [[ -n "$ONDE" ]] || die "o LXC $LXC não tem STUDIO_PUBLICAR no .env: nada mudou"
+  sudo -v || die "preciso do sudo: nada mudou"
+
+  diz "Cópia de segurança (o studio de hoje segue no ar)"
+  "$ANTIGO" studio backup </dev/null || die "a cópia falhou: nada mudou"
+  "$ANTIGO" studio backup --check latest </dev/null || die "a cópia não confere: nada mudou"
+  diz "Parando o studio de prova, no LXC"
+  para_deploy
+  "$NOVO" down </dev/null
+
+  inicio=$SECONDS
+  (umask 077; date -u +%Y-%m-%dT%H:%M:%SZ > "$HORA")
+  trap desfaz EXIT; trap 'exit 130' INT TERM HUP
+  diz "Parando o studio antigo às $(cat "$HORA"). Daqui em diante a telemetria espera na fila de cada máquina"
+  docker stop -t 60 oute-agent-studio </dev/null >/dev/null
+  "$NOVO" carrega --da-pasta "$pasta" </dev/null
+  "$NOVO" rebuild-state </dev/null
+  espera "o studio novo" novo_pronto
+  trap - EXIT INT TERM HUP
+  echo "LEVA OK: o studio novo está pronto, $((SECONDS - inicio)) s depois da parada. Agora vire o endereço (vhosts.yml)."
+}
+
+coletor() {
+  local url env="$AGENTE/.env" agente
+  de_pe oute-agent-studio && die "o studio antigo está de pé: rode antes o passo leva"
+  url="$(valor OUTE_AGENT_STUDIO_URL "$env")"; [[ -n "$url" ]] || url="$(valor STUDIO_REMOTE_URL "$ANTIGO")"
+  [[ "$url" == https://* ]] || die "não achei o endereço do studio em $ANTIGO: nada mudou"
+  [[ "$(curl -s -o /dev/null -m 15 -w '%{http_code}' "$url/readyz" || true)" == 200 ]] \
+    || die "o endereço ainda não leva ao studio novo (vhosts.yml): nada mudou"
+  sudo -v || die "preciso do sudo: nada mudou"
+  agente="$(docker inspect -f '{{.State.StartedAt}}' oute-agent </dev/null 2>/dev/null || true)"
+
+  diz "Coletor do servidor"
+  if [[ "$(valor OUTE_AGENT_STUDIO "$env")" == 1 ]]; then
+    cp -p "$env" "$env.antes-da-troca"
+    sed -i 's/^[[:space:]]*OUTE_AGENT_STUDIO=/#troca-lxc# &/' "$env"
+  fi
+  # só o coletor: um `oute up` inteiro recriaria o oute-agent e mataria as sessões abertas nele
+  (cd "$AGENTE" && "$ANTIGO" up --no-deps otel-collector) </dev/null
+  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' oute-otel-collector </dev/null | grep -qxF "AGENT_STUDIO_URL=$url" \
+    || die "o coletor não ficou com o endereço novo"
+  [[ "$(docker inspect -f '{{.State.StartedAt}}' oute-agent </dev/null 2>/dev/null || true)" == "$agente" ]] || echo "aviso: o oute-agent foi reiniciado" >&2
+  docker stop oute-surrealdb </dev/null >/dev/null
+  sudo systemctl start "$TIMER.timer"
+  echo "COLETOR OK: o coletor usa o endereço da rede privada, e o deploy automático voltou. Falta a cópia diária (studio-backup.yml)."
+}
+
+volta() {
+  local env="$AGENTE/.env"
+  sudo -v || die "preciso do sudo: nada mudou"
+  para_deploy
+  "$NOVO" down </dev/null
+  sed -i 's/^#troca-lxc# //' "$env"
+  docker start oute-surrealdb </dev/null >/dev/null
+  espera "o SurrealDB antigo" saudavel oute-surrealdb
+  docker start oute-agent-studio </dev/null >/dev/null
+  espera "o studio antigo" saudavel oute-agent-studio
+  (cd "$AGENTE" && "$ANTIGO" up --no-deps otel-collector) </dev/null
+  echo "VOLTA OK: o studio antigo está no ar. Agora volte o endereço (vhosts.yml). Depois, traga o que chegou no meio:"
+  echo "  cd $AGENTE && scripts/oute studio replay --from $(cat "$HORA" 2>/dev/null || echo '<hora da parada>') --to \$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+
+LXC="$(valor OUTE_STUDIO_LXC "$RAIZ/.env")"
+case "${1:-}" in
+  leva|coletor|volta)
+    [[ $# == 1 ]] || die "um passo por vez"
+    [[ "$LXC" =~ ^[a-z][a-z0-9-]*$ ]] || die "falta OUTE_STUDIO_LXC em $RAIZ/.env: nada mudou"
+    [[ -x "$ANTIGO" && -f "$AGENTE/.env" ]] || die "não achei o oute-agent em $AGENTE: nada mudou"
+    "$1" ;;
+  *) echo "uso: admin/trocar-lxc leva | coletor | volta" >&2; exit 2 ;;
+esac

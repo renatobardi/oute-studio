@@ -2,6 +2,16 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
+## 1.8.6 (30/12/2026)
+
+O grafo do Pulso não some mais da tela.
+
+- Rolar a página com o cursor em cima do grafo empurrava tudo para fora, e a área ficava vazia. Agora o grafo para na borda, e a página rola.
+- Arrastar e dar zoom também não perdem mais o grafo de vista.
+- Em janela alta, o quadro cabe na tela, com o mapa pequeno. Os botões de zoom ficam na mesma linha dos filtros.
+
+**No servidor:** ainda não instalada.
+
 ## 1.8.5 (30/12/2026)
 
 Ajustes da página Issues, depois de vista com os dados reais.

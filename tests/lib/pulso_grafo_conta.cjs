@@ -52,6 +52,16 @@ const issue = (n, s, repo = "exemplo") => no(`issue:${repo}/${n}`, "issue", s, {
   d = arruma(monta([issue(1), issue(2), pr, run(1), run(3, "running", "audit")], [liga("SPAWNED", "issue:exemplo/2", "run:1"), liga("PRODUCES", "run:1", "pr:exemplo/9"), liga("SPAWNED", "issue:exemplo/1", "run:3"), liga("CONSUMES", "run:3", "pr:exemplo/9")]));
   check("vale a faixa de quem escreve o PR, não a de quem o lê", d.faixa.get("pr:exemplo/9") === "issue:exemplo/2");
 }
+// ---- câmera
+{
+  const {rola, aVista} = G;
+  check("roda: se tudo cabe, não anda", rola(100, 300, 500, 800) === 100 && rola(100, -300, 500, 800) === 100);
+  check("roda: para na borda, dos dois lados", rola(20, 5000, 1000, 800) === -220 && rola(-100, -5000, 1000, 800) === 20 && rola(20, 100, 1000, 800) === -80);
+  check("roda: quem está além da borda só volta", rola(200, -50, 1000, 800) === 200 && rola(200, 50, 1000, 800) === 150 && rola(-400, 50, 1000, 800) === -400 && rola(-400, -50, 1000, 800) === -350);
+  let some = 0;
+  for (const s of [50, 400, 800, 5000]) for (const x of [-1e6, -900, 0, 300, 1e6]) { const y = aVista(x, s, 800), ve = Math.min(800, y + s) - Math.max(0, y); if (ve < Math.min(320, s) - .001) some++; }
+  check("a câmera nunca perde o desenho de vista", some === 0 && aVista(30, 5000, 800) === 30);
+}
 // ---- trava
 {
   const base = () => monta([issue(1, "waiting"), run(1, "waiting"), no("gate:x", "gate", "waiting"), issue(2, "blocked"), issue(3, "blocked"), issue(4, "failed"), run(4, "failed"), issue(5)],

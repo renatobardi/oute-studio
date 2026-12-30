@@ -228,7 +228,12 @@
   const nomeDo = n => n.kind === "agent" ? n.label[0].toUpperCase() + n.label.slice(1)
     : n.kind !== "run" ? n.label
     : n.data.type === "subagent" ? n.label : n.label ? `${RUN[n.data.type] || "Sessão"} · ${n.label}` : RUN[n.data.type] || "Sessão";
-  const conta = {SITUACAO, novo, daFoto, aplica, indice, faixas, organiza, fechaSozinhos, espera, caminhos, maiorTrava, acesos, nomeDo, ESTADO, TIPO, L, A, ABERTOS};
+  /* Um eixo da câmera (`x` = onde o desenho começa, `s` = o tamanho dele na tela, `v` = o da vista) sem perder o desenho de vista:
+     ele cobre sempre boa parte dela, ou aparece inteiro se for menor. */
+  const aVista = (x, s, v) => { const m = Math.min(v * .4, s); return Math.max(m - s, Math.min(v - m, x)); };
+  /* Até onde a roda leva: a borda do desenho, com folga. Se ele cabe, não anda. Quem já está além da borda não é puxado de volta. */
+  const rola = (x, d, s, v) => s + 40 <= v ? x : Math.max(Math.min(x, v - s - 20), Math.min(Math.max(x, 20), x - d));
+  const conta = {SITUACAO, aVista, rola, novo, daFoto, aplica, indice, faixas, organiza, fechaSozinhos, espera, caminhos, maiorTrava, acesos, nomeDo, ESTADO, TIPO, L, A, ABERTOS};
   if (typeof module !== "undefined") { module.exports = conta; return; }
 
   // ------------------------------------------------ desenho
@@ -261,6 +266,7 @@
 
     // -------------------------------- câmera
     function camera() {
+      if (D.w && palco.clientWidth) cam = {...cam, x: aVista(cam.x, D.w * cam.k, palco.clientWidth), y: aVista(cam.y, D.h * cam.k, palco.clientHeight)};
       mundo.style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.k})`;
       mundo.style.setProperty("--z", 1 / cam.k);
       const p = preso(24 * cam.k, 14, 40);
@@ -334,12 +340,14 @@
     addEventListener("pointercancel", solta);
     palco.addEventListener("click", e => { if (arrastou) { e.stopPropagation(); e.preventDefault(); arrastou = false; } }, true);
     palco.addEventListener("wheel", e => {
-      e.preventDefault();
       const r = palco.getBoundingClientRect(), un = e.deltaMode ? 16 : 1;
-      if (e.ctrlKey || e.metaKey) { zoom(Math.exp(-preso(e.deltaY * un, -60, 60) * .01), e.clientX - r.left, e.clientY - r.top); return; }
+      if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoom(Math.exp(-preso(e.deltaY * un, -60, 60) * .01), e.clientX - r.left, e.clientY - r.top); return; }
+      const x = rola(cam.x, (e.shiftKey ? e.deltaY || e.deltaX : e.deltaX) * un, D.w * cam.k, palco.clientWidth), y = rola(cam.y, (e.shiftKey ? 0 : e.deltaY) * un, D.h * cam.k, palco.clientHeight);
+      if (x === cam.x && y === cam.y) return;   // nada a andar aqui: quem rola é a página
+      e.preventDefault();
       tocou = true;
       cancelAnimationFrame(viagem);
-      cam = {...cam, x: cam.x - (e.shiftKey ? e.deltaY : e.deltaX) * un, y: cam.y - (e.shiftKey ? 0 : e.deltaY) * un};
+      cam = {...cam, x, y};
       camera();
     }, {passive: false});
     /* o navegador rola o palco para mostrar o botão que ganhou foco; quem anda aqui é a câmera */
@@ -537,7 +545,7 @@
         if (!g.nos.size) enquadrado = false;
         mundo.style.width = `${D.w}px`;
         mundo.style.height = `${D.h}px`;
-        miniatura();
+        camera();
       }
       $("grafo-vazio").hidden = !!g.nos.size;
       topo();
@@ -570,7 +578,7 @@
       }
       desenha();
     });
-    new ResizeObserver(() => { if (!palco.clientWidth) return; if (g.nos.size && !tocou && !sel) comeco(); else miniatura(); }).observe(palco);
+    new ResizeObserver(() => { if (!palco.clientWidth) return; if (g.nos.size && !tocou && !sel) comeco(); else camera(); }).observe(palco);
 
     return {
       foto(f) { g = daFoto(f); mudou = true; },

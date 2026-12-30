@@ -418,6 +418,17 @@ O Uso e o `GET /v1/usage` passam a responder onde os tokens de cada sessão fora
 - **Medido** com 1,6 milhão de spans, 923 mil logs, disco limitado a 45 MB/s e nada em memória: Dashboard de 6,9 s para 1,3 s.
 - **Regra:** consulta nova de evento `oute.*` sem janela lê a `oute_events`. O teste `agent-studio-perf` roda essas leituras sem a `logs`.
 
+### Issue de cada conversa e gasto por issue (oute-studio#10)
+- **Chave: conversa + sessão** (`session.id` + `oute.task.id`). Uma conversa retomada noutra worktree tem partes de issues diferentes, e cada parte conta na sua.
+- **Origem do número, a primeira que tiver:** `oute.task.issue` no resource das chamadas; o mesmo atributo na abertura da sessão; o número no começo do nome da sessão; o `oute.swarm.issue` da rodada (ou o número no começo do nome da sessão dela). As duas primeiras são **medidas**, as outras **deduzidas**. A pasta no `file_path` das ferramentas ficou de fora, por falta de prova em dados reais.
+- **Etapa:** `auditar` (`oute.phase=qa` ou pasta `audita-…`), `corrigir` (sessão com PR ou pasta `corrige-…`) e `escrever`. O número das pastas é de PR, nunca de issue. A correção feita na mesma sessão que escreveu fica em `escrever`: a telemetria não marca o limite.
+- **Tabela `conversation_issue`, só de acréscimo**, com a versão da regra (`issues.RULE`). Regra nova relê o histórico e acrescenta o que mudou; `issue_progress` guarda até onde cada regra leu. Lê só as chamadas ao modelo, o resource delas e a `oute_events`; nenhum texto de conversa.
+- **Quando:** rotina a cada minuto, em lotes, com a leitura fora da trava do escritor. Uma consulta feita durante a primeira leitura não espera: responde com `complete: false`.
+- **Custo:** o do `usage.aggregate`, com as chaves `issue`, `issue_source` e `stage`. Issues, "sem issue" e, no custo pago, os dias sem uso somam o total.
+- **`GET /v1/issues`:** janela do `/v1/usage`, `repo=` e `custo=pago`; credencial de leitura.
+- **Medido** com dados gerados (1,6 milhão de spans, 900 mil logs, 12 mil conversas, 700 issues, 2 threads): histórico lido em 11 s, passada seguinte em 0,1 s, 30 dias em 0,8 s e 90 dias em 2,2 s.
+- **Código:** `agent_studio/issues.py`. Teste: `tests/agent-studio-issues.test.sh`.
+
 ### Tela: pedidos e alertas (#208)
 - **Página do pedido (`GET /pedido?id=<oute.canal.id>`), o "ver script" do §10:** a **URL é estável por id** (o id que o `oute-propose` imprime, codificado na query) e é a que o tray (#205, #158) abre. Mostra título, como roda (`root` ou `user`), agente, host e instância, estado (`pendente` ou `decidido`), hora da proposta, tamanho e o **script inteiro** (o corpo do `oute.canal.proposed`). Se decidido: decisão (`executado` ou `recusado`), hora, rc, duração, tamanho da saída, aprovador e o sha256 do script executado. **A saída do host nunca aparece**: ela não chega ao pipeline (o `oute.canal.decided` não tem corpo, ADR-04) e a página só lê o corpo do `proposed`. Sem id = 400; pedido que nenhum dos dois bancos conhece = 404; leitura do DuckDB que falha = página 500.
 - **Lista (`GET /pedidos`):** os **pendentes** (do mais novo para o mais antigo, com a idade) e os **decididos** (do último decidido para o primeiro, pela hora da decisão), cada um com link para a página do pedido. São duas tabelas, cada uma com a sua página (regra de "Tela: tabelas com ordem, filtro e página (#529)"): a tela lê todos os pedidos de cada estado, sem teto de linhas.

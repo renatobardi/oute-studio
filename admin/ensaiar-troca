@@ -6,11 +6,11 @@
 #   3. mede o tempo de abrir e de cada tela (até 10 s na primeira vez e 5 s na segunda), grava uma leitura de máquina e confere que nenhuma tabela perdeu linha
 #   4. abre o mesmo banco com a versão que está no ar: é a prova da volta
 # No fim apaga só o que ele criou: os containers, a rede e o volume com `studio-ensaio-` no nome. Do bucket, só lê.
-# Uso: ensaiar-troca [versão]   (sem ela, a 1.1.1)
+# Uso: ensaiar-troca [versão]   (sem ela, a 1.2.0)
 set -euo pipefail
 
 principal() {
-  local versao="${1:-1.1.1}" repo=ghcr.io/renatobardi/oute-studio
+  local versao="${1:-1.2.0}" repo=ghcr.io/renatobardi/oute-studio
   local surreal="surrealdb/surrealdb:v3.3.0@sha256:681c6c22c287421b5c7d99e0fde79b6e0d32c36c1ddeaab2762a1661cb04cd20"
   local env_file="${OUTE_HOME:-$HOME/.oute}/agent.env" bucket img antiga lista nome bytes livre memoria t0 falhas=0 rc
   local py=/opt/agent-studio/venv/bin/python dados=/data/agent-studio
@@ -117,6 +117,31 @@ for tela in ("/", "/maquinas", "/maquina?id=ensaio", "/conversas", "/sessoes", "
     falha = lenta or any(s != 200 for s, _ in vezes)
     print(f"{'FALTA' if falha else 'ok   '}  {tela}: {vezes[0][0]} em {vezes[0][1]:.1f} s, de novo {vezes[1][0]} em {vezes[1][1]:.1f} s"
           + (f" (passou do teto de {tetos[0]:g} e {tetos[1]:g} s)" if lenta else "")); ruim |= falha
+# gasto por issue (1.2.0 em diante): espera a leitura do histórico e diz que parte do gasto tem issue. Os números são só para quem roda
+def issues(horas):
+    r = u.Request(f"{base}/v1/issues?hours={horas}", headers={"Authorization": f"Bearer {os.environ['AGENT_STUDIO_READ_TOKEN']}"})
+    t = time.time()
+    with u.urlopen(r, timeout=60) as resp:
+        return json.load(resp), time.time() - t
+try:
+    d, _ = issues(24); prazo = time.time() + 300
+    while not d["complete"] and time.time() < prazo:
+        time.sleep(3); d, _ = issues(24)
+    d, t = issues(720); falha = not d["complete"] or t > tetos[1]
+    print(f"{'FALTA' if falha else 'ok   '}  issue de cada conversa: 30 dias em {t:.1f} s" + ("" if d["complete"] else " (o histórico não acabou de ser lido em 5 min)")); ruim |= falha
+    import datetime
+    semanas = {}
+    for c in issues(2160)[0]["coverage"]:
+        dia = datetime.date.fromisoformat(c["day"]); s = semanas.setdefault(dia - datetime.timedelta(days=dia.weekday()), {})
+        s[c["issue_source"]] = s.get(c["issue_source"], 0) + sum(c["cost"][k] or 0 for k in ("real_usd", "listed_usd", "estimated_usd"))
+    for seg, s in sorted(semanas.items()):
+        total = sum(s.values()) or 1
+        print(f"       semana de {seg:%d/%m}: " + ", ".join(f"{nome} {100 * s.get(k, 0) / total:.0f}%" for k, nome in (("medida", "issue medida"), ("deduzida", "deduzida"), (None, "sem issue"))))
+except u.HTTPError as e:
+    if e.code != 404:   # versão de antes da 1.2.0 não tem a rota
+        print(f"FALTA  issue de cada conversa: {e.code}"); ruim = True
+except OSError as e:
+    print(f"FALTA  issue de cada conversa: {type(e).__name__}"); ruim = True
 sys.exit(bool(ruim))
 P
   docker stop -t 60 "$ID-novo" >/dev/null </dev/null

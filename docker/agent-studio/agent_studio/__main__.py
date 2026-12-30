@@ -100,8 +100,14 @@ def main():
             jev_mod.make_pass(store, tel, os.environ.get("AGENT_STUDIO_JEV_URL", jev_mod.DEFAULT_URL),
                               os.environ.get("AGENT_STUDIO_JEV_KEY", ""), store.phase_sink),
             float(os.environ.get("AGENT_STUDIO_PHASE_INTERVAL_S", "60")), name="phase-classify")
+    # issue da conversa (oute-studio#10): a mesma cadência da fase, noutra rotina, para a leitura do histórico não atrasar a fase
+    store.issue_ttl = store.phase_ttl
+    issue_job = None
+    if os.environ.get("AGENT_STUDIO_ISSUE_JOB", "1") == "1":
+        issue_job = prices_mod.Job(lambda: store.classify_issues(force=True),
+                                   float(os.environ.get("AGENT_STUDIO_PHASE_INTERVAL_S", "60")), name="issue-classify")
     app = create_app(store, token, surreal, tel, on_shutdown=store.close, config=config, read_token=read_token,
-                     price_job=price_job, mark_token=mark_token, phase_job=phase_job,
+                     price_job=price_job, mark_token=mark_token, phase_job=phase_job, issue_job=issue_job,
                      # vagas de ingestão e espera por elas (#570); padrões no app.py
                      ingest_slots=int(os.environ.get("AGENT_STUDIO_INGEST_SLOTS", app_mod.INGEST_SLOTS)),
                      ingest_wait=float(os.environ.get("AGENT_STUDIO_INGEST_WAIT_S", app_mod.INGEST_WAIT_S)),

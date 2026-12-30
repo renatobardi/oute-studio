@@ -2,6 +2,19 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
+## 1.6.0 (30/12/2026)
+
+A página **Pulso** entra no menu: o que cada agente está fazendo agora, sem recarregar.
+
+- A lista mostra cada sessão, o que ela faz, o repositório, o modelo e os tokens. Quem espera por você aparece em âmbar.
+- No alto, tokens por segundo e viagens por minuto (respostas do modelo e ferramentas que terminaram). KB ainda não é medido, e a tela diz isso.
+- Ao clicar numa sessão, o painel ao lado mostra contexto, parte vinda do cache, custo estimado e os últimos fatos dela.
+- Dá para escolher uma máquina. A que está calada há mais de 15 minutos aparece com a hora do último dado.
+- A situação da conexão fica sempre à vista, com o atraso. Sem conexão, os números ficam apagados e a página tenta de novo sozinha.
+- O grafo, o metrô e o coração entram por cima desta página nas próximas versões.
+
+**No servidor:** ainda não instalada.
+
 ## 1.5.0 (30/12/2026)
 
 A página Issues passa a mostrar os **épicos**, com o título e o estado de cada issue no GitHub.

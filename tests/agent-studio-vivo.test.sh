@@ -87,12 +87,12 @@ sessao = lambda app, i="c1": next((s for s in foto(app)["sessoes"] if s["id"] ==
 
 # ---------------------------------------- estados, um por linha da tabela
 app, st, vivo, R = novo("estados")
-check("sem dado: foto vazia", {k: v for k, v in foto(app).items() if k != "agora"} == {"ordem": 0, "maquinas": [], "sessoes": [], "chamadas": []})
+check("sem dado: foto vazia", {k: v for k, v in foto(app).items() if k != "agora"} == {"ordem": 0, "maquinas": [], "sessoes": [], "ultima_sessao": None, "chamadas": [], "acoes": []})
 t0 = R.t
 check("lote aceito", post(app, [prompt(t0)])[0] == 200)
 s = sessao(app)
 check("prompt sem resposta: pensando, na estação claude", (s["estado"], s["estacao"], s["ferramenta"]) == ("pensando", "claude", None))
-check("campos do contrato, e só eles", list(s) == ["id", "maquina", "nome", "papel", "repo", "modelo", "estado", "ferramenta", "estacao", "contexto", "desde", "tokens", "kb"])
+check("campos do contrato, e só eles", list(s) == ["id", "maquina", "nome", "papel", "repo", "modelo", "estado", "ferramenta", "estacao", "contexto", "desde", "abriu", "tokens", "custo", "kb"])
 check("origem: máquina, repositório, issue e papel", (s["maquina"], s["repo"], s["nome"], s["papel"]) == ("maquina-a", "exemplo", "Issue 12", "autora"))
 check("KB e tokens não medidos saem nulos, não zero", s["kb"] is None and s["tokens"] is None)
 vivo.reconta(st)
@@ -192,6 +192,7 @@ app, st, vivo, R = novo("tokens")
 velho = [api(R.t - 7200 * SEC, ent=1, cache=0, sai=1)]
 post(app, velho)
 f = foto(app)
+check("mas diz quando a última sessão terminou", f["ultima_sessao"] is not None)
 check("lote de 2 h atrás não cria sessão viva", f["sessoes"] == [] and f["chamadas"] == [])
 check("mas conta como último dado da máquina", len(f["maquinas"]) == 1)
 lote = [prompt(R.t), api(R.t + 1)]
@@ -211,6 +212,9 @@ R.anda(600)
 post(app, [api(R.t), api(R.t - 1000 * SEC, ent=1, cache=0)])
 vivo.reconta(st)
 check("a recontagem com o corte andando não perde nem repete", sessao(app)["tokens"]["entrada"] == 1111 + 110 + 110 + 1)
+post(app, [usa(R.t, "x1"), fim(R.t, "x1", ok="false")])
+a = foto(app)["acoes"][-1]
+check("ação: ferramenta que terminou, com o resultado", (a["acao"], a["ferramenta"], a["estacao"], a["ok"]) == ("ferramenta", "Bash", "terminal", False))
 c = foto(app)["chamadas"][-1]
 check("chamada: destino, início e fim", c["destino"] == "claude" and c["sessao"] == "c1" and c["inicio"] < c["fim"] and (c["entrada"], c["saida"]) == (110, 5))
 sp = {"traceId": "a" * 32, "spanId": "b" * 16, "name": "ai_memory.llm_request", "startTimeUnixNano": str(R.t - SEC), "endTimeUnixNano": str(R.t),
@@ -218,7 +222,7 @@ sp = {"traceId": "a" * 32, "spanId": "b" * 16, "name": "ai_memory.llm_request", 
 post(app, {"resourceSpans": [rs({"host.name": "maquina-b"}, [sp])]}, sinal="traces")
 f = foto(app)
 check("chamada do llm-proxy vai ao openrouter, sem sessão", [(c["destino"], c["sessao"], c["entrada"]) for c in f["chamadas"] if c["maquina"] == "maquina-b"] == [("openrouter", None, 40)])
-check("bpm: respostas e ferramentas do último minuto", next(m["bpm"] for m in f["maquinas"] if m["id"] == "maquina-a") == 1)
+check("bpm: respostas e ferramentas do último minuto", next(m["bpm"] for m in f["maquinas"] if m["id"] == "maquina-a") == 2)
 post(app, [prompt(R.t + 3600 * SEC, conv="futuro")])
 check("relógio uma hora à frente: ignorado", sessao(app, "futuro") is None)
 

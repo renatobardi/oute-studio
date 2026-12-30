@@ -12,7 +12,7 @@ porque o lote leva até uns 15 s e os 8 s do aviso acabariam antes de alguém ve
 não é somada na mão: a sessão é contada de novo no banco (`reconta`). Por isso o reenvio de um lote não conta em dobro. Até a
 primeira contagem, `tokens` é `null` (não medido).
 
-**O que sai.** Só os campos montados em `_publico`, `_maquina` e `_chamada`. Prompt, comando, caminho, resultado e mensagem de erro
+**O que sai.** Só os campos montados em `_publico`, `_maquina`, `_chamada` e `_acao`. Prompt, comando, caminho, resultado e mensagem de erro
 não são guardados; nome que não tem cara de nome (`_nome`) não sai.
 
 **Canal.** Cada cliente tem uma fila de `FILA` mensagens. Encheu, a fila é jogada fora e ele recebe uma `foto` nova. As mensagens
@@ -44,7 +44,7 @@ QUIETA_NS = 120 * SEC        # sem fato
 SOME_NS = 900 * SEC          # sem fato: sai da tela
 FERRAMENTA_NS = 1800 * SEC   # ferramenta sem fim deixa de contar como em uso
 GUARDA_NS = 1800 * SEC       # quanto as chamadas ficam na memória, para refazer a soma na recontagem
-CHAMADA_NS = 300 * SEC       # chamadas que a foto leva
+CHAMADA_NS = 300 * SEC       # chamadas e ações que a foto leva
 CONTA_NS = 7 * 86400 * SEC   # até onde a contagem de tokens volta: sem limite, ela leria o histórico inteiro do disco
 MAQUINA_NS = 86400 * SEC     # máquina sem dado há mais que isto sai da lista
 PEDIDO_NS = 7 * 86400 * SEC  # pedido sem decisão há mais que isto deixa de contar
@@ -86,25 +86,34 @@ def _int(v):
         return 0
 
 
+def _usd(v):
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    return v if 0 <= v < 1e6 else 0.0
+
+
 def _seq(a):
     return _int(a.get("event.sequence"))
 
 
 class Sessao:
     __slots__ = ("id", "maquina", "tarefa", "rodada", "repo", "nome", "papel", "modelo", "modelo_ns", "contexto", "ultimo", "pensa", "respondeu",
-                 "abertas", "fechadas", "resultado", "falhou", "falhou_visto", "estacao", "estacao_ns", "chamadas", "base", "soma", "corte", "suja")
+                 "abertas", "fechadas", "resultado", "falhou", "falhou_visto", "estacao", "estacao_ns", "chamadas", "base", "soma", "corte", "suja", "abriu")
 
     def __init__(self, sid):
         self.id = sid
         self.maquina = self.tarefa = self.rodada = self.repo = self.nome = self.papel = self.modelo = self.contexto = None
         self.ultimo = self.pensa = self.respondeu = self.resultado = self.falhou_visto = self.estacao_ns = self.modelo_ns = self.corte = 0
         self.falhou = False
+        self.abriu = None               # o primeiro fato visto; a contagem no banco acha o da sessão que já vinha de antes
         self.abertas = {}               # tool_use_id -> (início, nome, estação)
         self.fechadas = OrderedDict()   # tool_use_id já terminado: a decisão que chegar depois não reabre
         self.estacao = est_mod.CLAUDE
-        self.chamadas = deque()         # (hora, entrada, cache, saída) das últimas `GUARDA_NS`
+        self.chamadas = deque()         # (hora, entrada, cache, saída, custo) das últimas `GUARDA_NS`
         self.base = None                # a soma do DuckDB antes do corte; `None` = ainda não contada
-        self.soma = [0, 0, 0]
+        self.soma = [0, 0, 0, 0.0]
         self.suja = True
 
 
@@ -143,6 +152,8 @@ class Vivo:
         self.resolvidos = OrderedDict()  # id -> hora da decisão
         self.listas = {}                 # host -> (hora, ids) da última lista da outbox
         self.chamadas = deque(maxlen=MAX_CHAMADAS)
+        self.acoes = deque(maxlen=MAX_CHAMADAS)   # ferramentas que terminaram e prompts
+        self.ultima = 0                  # o último fato de qualquer sessão, para a tela sem ninguém trabalhando
         self.vistos = OrderedDict()      # dedupe_key -> hora do fato
         self.ordem = 0
         self.publicado = {}              # ("sessao"|"maquina", id) -> o que os clientes têm
@@ -192,6 +203,8 @@ class Vivo:
         if not sid:
             return
         s = self.sessoes.get(sid)
+        if ev:
+            self.ultima = max(self.ultima, t)
         if agora - t > SOME_NS:
             # atrasado: não cria sessão nem muda estado; se é uma chamada de sessão viva, o total dela é contado de novo
             if s and ev == CHAMADA:
@@ -208,11 +221,12 @@ class Vivo:
                 del self.sessoes[min(self.sessoes.values(), key=lambda x: x.ultimo).id]
             s = self.sessoes[sid] = Sessao(sid)
         self._origem(s, t, r, res)
-        s.ultimo = max(s.ultimo, t)
+        s.ultimo, s.abriu = max(s.ultimo, t), min(t, s.abriu or t)
         sub = bool(a.get("agent_id")) or str(a.get("query_source") or "").startswith("agent")   # o subagente soma na sessão mãe
         if ev == PROMPT:
             s.pensa = max(s.pensa, t)
             self._em(s, est_mod.CLAUDE, t)
+            self._acao(s, t, "prompt")
         elif ev == DECISAO:
             self._decisao(s, t, a, sub)
         elif ev == RESULTADO:
@@ -286,17 +300,20 @@ class Vivo:
             s.resultado, s.falhou = t, str(a.get("success")).lower() == "false"
             if s.falhou:
                 s.falhou_visto = agora if agora - t < 60 * SEC else t
-        self._em(s, aberta[2] if aberta else self._ferramenta(a)[1], t)
+        nome, onde = aberta[1:] if aberta else self._ferramenta(a)
+        self._em(s, onde, t)
         if not sub:
             s.pensa = max(s.pensa, t)
+        self._acao(s, t, "ferramenta", ferramenta=nome, estacao=onde, ok=str(a.get("success")).lower() != "false", duracao_ms=_int(a.get("duration_ms")))
         self._bate(s.maquina, t)
 
     def _chamada_claude(self, s, t, a, sub):
         entrada, cache, saida = _int(a.get("input_tokens")), _int(a.get("cache_read_tokens")), _int(a.get("output_tokens"))
         cheia = entrada + cache + _int(a.get("cache_creation_tokens"))
-        s.chamadas.append((t, cheia, cache, saida))
+        conta = (cheia, cache, saida, _usd(a.get("cost_usd")))
+        s.chamadas.append((t, *conta))
         if t >= s.corte:
-            s.soma = [x + y for x, y in zip(s.soma, (cheia, cache, saida))]
+            s.soma = [x + y for x, y in zip(s.soma, conta)]
         else:
             s.suja = True
         if not sub:
@@ -315,6 +332,11 @@ class Vivo:
         entrada = sum(_int(r.get(k)) for k in ("input_tokens", "cache_read_tokens", "cache_creation_tokens"))
         self._chamada({"sessao": None, "maquina": _nome(r.get("host_name")), "destino": "openrouter", "entrada": entrada,
                        "saida": _int(r.get("output_tokens"))}, t, fim)
+
+    def _acao(self, s, t, tipo, **dado):
+        a = {"sessao": s.id, "maquina": s.maquina, "acao": tipo, "hora": iso(t), **dado}
+        self.acoes.append((t, a))
+        self._fato("acao", acao=a)
 
     def _chamada(self, c, inicio, fim):
         c = {**c, "inicio": iso(max(0, inicio)), "fim": iso(fim)}
@@ -365,8 +387,9 @@ class Vivo:
                 s.chamadas.popleft()
         while self.vistos and agora - next(iter(self.vistos.values())) > SOME_NS + FUTURO_NS:
             self.vistos.popitem(last=False)
-        while self.chamadas and agora - self.chamadas[0][0] > CHAMADA_NS:
-            self.chamadas.popleft()
+        for fila in (self.chamadas, self.acoes):
+            while fila and agora - fila[0][0] > CHAMADA_NS:
+                fila.popleft()
         for h in [h for h, t in self.maquinas.items() if agora - t > MAQUINA_NS]:
             del self.maquinas[h]
             self.batimentos.pop(h, None)
@@ -398,9 +421,10 @@ class Vivo:
     def _publico(self, s, agora, esperas):
         espera = next((esperas[k] for k in (s.id, s.tarefa, s.papel == "coordenadora" and s.rodada) if k and k in esperas), None)
         estado, desde, ferramenta, onde = self._estado(s, agora, espera)
-        tokens = None if s.base is None else dict(zip(("entrada", "cache", "saida"), (b + x for b, x in zip(s.base, s.soma))))
+        tokens = None if s.base is None else dict(zip(("entrada", "cache", "saida"), (b + x for b, x in zip(s.base[:3], s.soma))))
         return {"id": s.id, "maquina": s.maquina, "nome": s.nome, "papel": s.papel, "repo": s.repo, "modelo": s.modelo, "estado": estado,
-                "ferramenta": ferramenta, "estacao": onde, "contexto": s.contexto, "desde": iso(desde), "tokens": tokens, "kb": None}
+                "ferramenta": ferramenta, "estacao": onde, "contexto": s.contexto, "desde": iso(desde), "abriu": iso(s.abriu),
+                "tokens": tokens, "custo": None if s.base is None else round(s.base[3] + s.soma[3], 6), "kb": None}
 
     def _maquina(self, host, agora):
         b = self.batimentos.get(host, ())
@@ -445,8 +469,9 @@ class Vivo:
             agora = self.agora()
             self._publica(agora)
             por = lambda tipo: [v for (t, _), v in sorted(self.publicado.items()) if t == tipo]  # noqa: E731
-            return {"ordem": self.ordem, "agora": iso(agora), "maquinas": [self._com_hora(m) for m in por("maquina")], "sessoes": por("sessao"),
-                    "chamadas": [c for _, c in self.chamadas]}
+            return {"ordem": self.ordem, "agora": iso(agora), "maquinas": [self._com_hora(m) for m in por("maquina")], 
+                    "sessoes": sorted(por("sessao"), key=lambda s: (s["abriu"], s["id"])), "ultima_sessao": iso(self.ultima) if self.ultima else None,
+                    "chamadas": [c for _, c in self.chamadas], "acoes": [a for _, a in self.acoes]}
 
     def batida(self):
         with self.trava:
@@ -495,12 +520,15 @@ class Vivo:
             linhas += con.execute(q.format(do_oute, EVENTS, marcas(_GATE)), [agora - PEDIDO_NS, *_GATE]).fetchall()
             hosts = con.execute("SELECT host_name, max(time_unix_nano) FROM logs WHERE time_unix_nano >= ? AND host_name IS NOT NULL GROUP BY 1",
                                 [agora - MAQUINA_NS]).fetchall()
-            return [dict(zip(cols.split(", "), x)) for x in linhas], hosts
+            ultima = con.execute(f"SELECT max(time_unix_nano) FROM logs WHERE time_unix_nano >= ? AND session_id IS NOT NULL AND event_name IN ({marcas(nomes)})",
+                                 [agora - PEDIDO_NS, *nomes]).fetchone()[0]
+            return [dict(zip(cols.split(", "), x)) for x in linhas], hosts, ultima
 
-        linhas, hosts = store.read_free(le, "pulso")
+        linhas, hosts, ultima = store.read_free(le, "pulso")
         for r in linhas:
             r["_attrs"], r["_res"] = json.loads(r.pop("attributes") or "{}"), json.loads(r.pop("resource_attributes") or "{}")
         with self.trava:
+            self.ultima = max(self.ultima, min(ultima or 0, agora))
             for h, t in hosts:
                 if _nome(h) and t <= agora + FUTURO_NS:
                     self.maquinas[h] = max(self.maquinas.get(h, 0), min(t, agora))
@@ -518,9 +546,9 @@ class Vivo:
         num = lambda k: f"COALESCE(sum(TRY_CAST(json_extract_string(attributes, '$.{k}') AS BIGINT)), 0)"  # noqa: E731
         ev = [k for k, v in _EVENTOS.items() if v == CHAMADA]
         sql = (f"SELECT session_id, {num('input_tokens')} + {num('cache_read_tokens')} + {num('cache_creation_tokens')}, {num('cache_read_tokens')}, "
-               f"{num('output_tokens')} FROM logs WHERE session_id IN ({','.join('?' * len(ids))}) AND event_name IN (?, ?) AND time_unix_nano >= ? AND time_unix_nano < ? GROUP BY 1")
+               f"{num('output_tokens')}, COALESCE(sum(TRY_CAST(json_extract_string(attributes, '$.cost_usd') AS DOUBLE)), 0), min(time_unix_nano) FROM logs WHERE session_id IN ({','.join('?' * len(ids))}) AND event_name IN (?, ?) AND time_unix_nano >= ? AND time_unix_nano < ? GROUP BY 1")
         try:
-            lido = {r[0]: [int(x) for x in r[1:]] for r in store.read_free(lambda con: con.execute(sql, [*ids, *ev, corte - CONTA_NS, corte]).fetchall(), "pulso")}
+            lido = {r[0]: r[1:] for r in store.read_free(lambda con: con.execute(sql, [*ids, *ev, corte - CONTA_NS, corte]).fetchall(), "pulso")}
         except Exception:
             with self.trava:
                 for i in ids:
@@ -530,8 +558,9 @@ class Vivo:
         with self.trava:
             for i in ids:
                 if s := self.sessoes.get(i):
-                    s.base, s.corte = lido.get(i, [0, 0, 0]), corte
-                    s.soma = [sum(c[n] for c in s.chamadas if c[0] >= corte) for n in (1, 2, 3)]
+                    *base, primeiro = lido.get(i, (0, 0, 0, 0.0, s.abriu))
+                    s.base, s.corte, s.abriu = [*map(int, base[:3]), float(base[3])], corte, min(s.abriu, primeiro)
+                    s.soma = [sum(c[n] for c in s.chamadas if c[0] >= corte) for n in (1, 2, 3, 4)]
             self._publica(self.agora())
 
     # ------------------------------------------------ rotina

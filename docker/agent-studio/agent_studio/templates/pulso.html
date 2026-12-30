@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% set nav = "pulso" %}
+{% set crumbs = [("Pulso", none)] %}
+{# O que cada sessão faz agora (oute-studio#4). A lista vem pronta do servidor; o /static/pulso.js a refaz com o canal
+   `/pulso/eventos`. Todo texto que muda entra pelo script com `textContent`. #}
+{% block title %}Pulso · Agent Studio{% endblock %}
+{% block head %}<script src="/static/pulso.js" defer></script>{% endblock %}
+{% set ESTADOS = {"ferramenta": "Usando ferramenta", "esperando": "Esperando você", "erro": "Deu erro", "pensando": "Pensando", "quieta": "Quieta"} %}
+{% macro numero(id, rotulo, unidade) %}<div class="tile"><span class="tile-rotulo">{{ rotulo }}</span><strong class="tile-valor" id="{{ id }}">—</strong><span class="fino">{{ unidade }}</span></div>{% endmacro %}
+{% block main %}
+<div class="pagina pulso" id="pulso" data-fuso="{{ fuso }}" data-nomes="{{ nomes|tojson|forceescape }}">
+  <div class="pagina-topo">
+    <div class="titulo-linha"><h1>Pulso</h1><p class="pulso-conexao" id="pulso-conexao" role="status" data-conexao="parada"><span class="ponto" aria-hidden="true"></span><span id="pulso-conexao-texto">Dados de {{ foto.agora|when }} {{ tzl() }}. Recarregue para atualizar.</span></p></div>
+    <div class="pulso-maquinas" id="pulso-maquinas" role="group" aria-label="Máquina" hidden></div>
+    <p class="nota" id="pulso-maquina-nota" hidden></p>
+  </div>
+  <div class="tiles pulso-numeros" id="pulso-numeros" hidden>
+    {{ numero("n-entrada", "Tokens de entrada", "por segundo") }}
+    {{ numero("n-saida", "Tokens de saída", "por segundo") }}
+    {{ numero("n-enviado", "KB enviados", "por segundo") }}
+    {{ numero("n-recebido", "KB recebidos", "por segundo") }}
+    {{ numero("n-bpm", "Viagens por minuto", "respostas e ferramentas") }}
+  </div>
+  <div class="pulso-corpo">
+    <section class="cartao pulso-lista" aria-labelledby="pulso-titulo">
+      <div class="cartao-topo"><h2 id="pulso-titulo">Trabalhando agora</h2></div>
+      <p class="nota" id="pulso-vazio"{% if foto.sessoes %} hidden{% endif %}>Nenhum agente trabalhando agora.{% if foto.ultima_sessao %} A última sessão terminou às {{ foto.ultima_sessao|when }} {{ tzl() }}.{% endif %}</p>
+      <table class="pulso-tabela" id="pulso-tabela"{% if not foto.sessoes %} hidden{% endif %}>
+        <thead><tr><th>Sessão</th><th>Agora</th><th>Repositório</th><th>Modelo</th><th class="n">Entrada</th><th class="n">Saída</th><th class="n">KB</th></tr></thead>
+        <tbody id="pulso-sessoes">
+        {% for s in foto.sessoes %}
+        <tr data-sessao="{{ s.id }}" data-estado="{{ s.estado }}">
+          <td class="p-nome"><a href="/conversa?id={{ s.id|urlencode }}">{{ s.nome or "Sessão sem nome" }}</a><span class="fino">{{ s.papel or "" }}</span></td>
+          <td class="p-agora"><span class="ponto" aria-hidden="true"></span>{{ ESTADOS[s.estado] }}</td>
+          <td class="p-repo">{{ s.repo or "—" }}</td><td class="p-modelo">{{ s.modelo or "—" }}</td>
+          <td class="n p-entrada">{{ s.tokens.entrada|num if s.tokens else "—" }}</td><td class="n p-saida">{{ s.tokens.saida|num if s.tokens else "—" }}</td><td class="n p-kb">não medido</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </section>
+    <aside class="cartao pulso-painel" id="pulso-painel" aria-labelledby="pulso-painel-titulo" hidden>
+      <div class="cartao-topo"><h2 id="pulso-painel-titulo" tabindex="-1">Últimos 5 minutos</h2><button type="button" class="botao" id="pulso-voltar" hidden>Fechar</button></div>
+      <dl id="pulso-dados"></dl>
+      <p class="nota" id="pulso-link" hidden><a href="/conversas">Abrir a conversa</a></p>
+      <h3 id="pulso-ferramentas-titulo">Ferramentas</h3><ul class="pulso-ferramentas" id="pulso-ferramentas"></ul>
+      <h3>Últimos fatos</h3><ol class="pulso-fatos" id="pulso-fatos"></ol>
+    </aside>
+  </div>
+</div>
+{% endblock %}

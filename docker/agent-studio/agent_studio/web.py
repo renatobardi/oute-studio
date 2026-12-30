@@ -53,6 +53,7 @@ GRUPO_INVALIDO = "grupo inválido: só o Bash tem grupos"
 CONVERSA_LOGS = "/conversa/logs"
 MAX_LOGIN_BODY = 4096
 MAQUINAS, MAQUINA = "/maquinas", "/maquina"
+PULSO = "/pulso"
 WINDOWED = ("/", CONVERSAS, SESSOES, "/issues", "/uso", "/ferramentas", FERRAMENTA, "/rodadas", MAQUINAS, MAQUINA)   # telas com período
 # janelas prontas das quatro telas com período (#527; horas -> rótulo); a URL aceita também from/to, como o /v1/usage, e de/ate no fuso da tela
 WINDOWS = (("24", "24 horas"), ("168", "7 dias"), ("720", "30 dias"), ("8784", "366 dias"))
@@ -720,6 +721,14 @@ def mount(app, store, auth, config, tel, window, surreal=None):
                 return failed
         return page(request, "maquina.html", **data, machine=host, hist=hist, lanes=lanes, live=live(request, MAQUINA), from_ns=from_ns, to_ns=to_ns,
                     windows=WINDOWS, attention=maquinas_mod.ATTENTION, **period(q, from_ns, to_ns, config.tz))
+
+    # ------------------------------------------------ pulso: o que cada sessão faz agora (oute-studio#4)
+    @app.get(PULSO)
+    async def pulse(request: Request):
+        """A página já vem com a lista do momento, para quem está sem script; o `pulso.js` assume e a mantém pelo canal."""
+        if (denied := await gate(request)) is not None:
+            return denied
+        return page(request, "pulso.html", foto=await run_in_threadpool(app.state.vivo.foto), nomes=config.machine_names, fuso=config.tz.key)
 
     # ------------------------------------------------ login
     @app.get("/login")

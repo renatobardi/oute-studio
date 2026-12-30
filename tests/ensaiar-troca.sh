@@ -33,6 +33,7 @@ sobra() { [[ -n "$(docker ps -aq --filter name=studio-ensaio-; docker volume ls 
 roda || diz "o ensaio com a cópia boa não passou"
 cat "$TMP/out"
 grep -q '^Ensaio completo: pode trocar.$' "$TMP/out" && grep -q 'a volta funciona' "$TMP/out" || diz "faltou uma etapa"
+grep -q 'sem issue: .* do gasto' "$TMP/out" || diz "não mediu os motivos do sem issue"
 sobra && diz "deixou algo para trás"
 [[ "$(docker inspect -f '{{.State.Status}}' oute-agent-studio)" == created ]] || diz "mexeu no container que está no ar"
 if ENSAIO_TETO="0 0" roda; then diz "aceitou tela acima do teto"; fi

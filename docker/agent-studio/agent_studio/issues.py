@@ -26,6 +26,7 @@ na auditoria) ou a pasta é `corrige-…`; `escrever` = o resto. A correção fe
 import json
 import re
 
+from . import retratos
 from .cost import MODEL_CALL_PARAMS, MODEL_CALL_SQL
 
 RULE = 1
@@ -52,9 +53,9 @@ _CURRENT = ("(SELECT * FROM conversation_issue QUALIFY row_number() OVER "
 ID_SQL = "COALESCE(ci.repo, '') || '#' || ci.number"
 _SOURCE_SQL = "CASE " + " ".join(f"WHEN ci.origin = '{o}' THEN '{s}'" for o, s in SOURCE.items()) + " END"
 # para o `usage`: `@TABLE@` = a tabela ou a subconsulta dos fatos
-SCOPE = (f"(SELECT t.*, {ID_SQL} AS issue, CASE WHEN ci.number IS NOT NULL THEN {_SOURCE_SQL} END AS issue_source, ci.stage AS stage "
+SCOPE = (f"(SELECT t.*, {ID_SQL} AS issue, CASE WHEN ci.number IS NOT NULL THEN {_SOURCE_SQL} END AS issue_source, ci.stage AS stage, ci.pr AS issue_pr "
          f"FROM @TABLE@ t LEFT JOIN {_CURRENT} ci ON ci.conversation = COALESCE(t.session_id, '') AND ci.task = COALESCE(t.oute_task_id, ''))")
-KEYS = ("issue", "issue_source", "stage")
+KEYS = ("issue", "issue_source", "stage", "issue_pr")
 
 _OPENED = ("oute.task.opened", "oute.task.reopened")
 _SPAWNED = "oute.swarm.session.spawned"
@@ -233,20 +234,20 @@ def catalog(con):
 
 
 _FINE = ("issue", "issue_source", "stage", "model", "day")
-_SCREEN = (*_FINE, "conversation")
+_SCREEN = (*_FINE, "conversation", "issue_pr", "repo")
 
 
 def fine(con, from_ns, to_ns, prices, tz, repo=None, paid=False):
-    """O gasto da janela no corte mais fino, para a página Issues (`issues_tela.py`): `{"fine": [...], "known": catalog}`. A soma é a do
+    """O gasto da janela no corte mais fino, para a página Issues (`issues_tela.py`): `{"fine": [...], "known": catalog, "issues", "prs"}` (os dois últimos, do `retratos.read`). A soma é a do
     `usage.aggregate`; no custo pago, a mensalidade de dia sem uso vem com `issue` = `rateio.NO_USE`."""
     from . import usage   # como no `report`
     out = []
     for k, a in usage._sorted(usage.aggregate(con, from_ns, to_ns, prices, _SCREEN, tz, p95=False, repo=repo, paid=paid)):
         if not a["calls"] and a["real_usd"] is None:
             continue   # só log de erro: não é gasto
-        out.append({**dict(zip(("issue", "source", "stage", "model", "day", "conversation"), k)), "calls": a["calls"], "unpriced": a["unpriced_calls"],
+        out.append({**dict(zip(("issue", "source", "stage", "model", "day", "conversation", "pr", "repo"), k)), "calls": a["calls"], "unpriced": a["unpriced_calls"],
                     "estimated": a["estimated_usd"] is not None, "usd": sum(a[c] or 0 for c in ("real_usd", "listed_usd", "estimated_usd"))})
-    return {"fine": out, "known": catalog(con)}
+    return {"fine": out, "known": catalog(con), **retratos.read(con)}
 
 
 def _by(usage, fine, keys):

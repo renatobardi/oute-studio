@@ -19,6 +19,9 @@ sessões, rodadas e pedidos, leia dela: na `logs`, uma pergunta sem janela sobre
 A issue de cada conversa está na `conversation_issue`, só de acréscimo: para cada `conversation` + `task`, vale a linha de maior `rule` e, nela,
 a de maior `decided_unix_nano`. `origin` diz de onde veio: `conversa` e `abertura` são medidas; `nome` e `rodada`, deduzidas.
 
+O título, o estado e a mãe de cada issue vêm do `oute.issue.snapshot`, e o que cada PR fecha, do `oute.pr.snapshot`, os dois na `oute_events`.
+Vale o de maior `time_unix_nano` de cada repositório e número.
+
 ## Janela pelo tempo do fato
 
 - Filtre pela coluna `time_unix_nano` (inteiro, nanossegundos desde 1970), não pela coluna `time` (com fuso). É a hora

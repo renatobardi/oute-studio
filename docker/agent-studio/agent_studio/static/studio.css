@@ -622,10 +622,32 @@ th[aria-sort="ascending"] a.ordem, th[aria-sort="descending"] a.ordem { color: v
 .eixo-x.centro span { text-align: center; overflow: visible; }
 .visoes a { min-width: 0; white-space: nowrap; }
 .issue-nome { font-weight: 500; }
+.epico-topo h2 { margin: 0; }
+.epico-topo .nota { padding: 0; margin: 4px 0 0; }
+.ordenar { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; color: var(--muted-foreground); }
+.ordenar a { display: inline-flex; align-items: center; gap: 2px; color: var(--muted-foreground); }
+.ordenar a[aria-current] { color: var(--foreground); font-weight: 600; }
+.epico { border-top: 1px solid var(--border); }
+.epicos > .epico:first-child { border-top: 0; }
+.epico > summary { display: grid; grid-template-columns: 14px minmax(0, 1fr) minmax(0, 200px) 100px; align-items: center; gap: 12px; padding: 12px 20px; cursor: pointer; list-style: none; }
+.epico > summary::-webkit-details-marker { display: none; }
+.epico > summary:hover { background: var(--muted); }
+.epico[open] > summary > .icone { transform: rotate(90deg); }
+.epico > summary .valor { text-align: right; font-variant-numeric: tabular-nums; }
+.epico-nome { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.epico-nome .sub { font-size: 12px; color: var(--muted-foreground); }
+.epico-corpo { padding: 0 0 12px 20px; }
+.epico-corpo > .nota a, .epico-topo .nota a, table.issues .sub a { text-decoration: underline; text-underline-offset: 2px; }
+.epico-corpo > .nota { margin: 0; padding: 0 20px 8px; font-size: 13px; }
+.epicos > .nota { padding: 16px 20px; margin: 0; }
+.epico rect { stroke: var(--card); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 table.issues tfoot td { border-top: 1px solid var(--border); border-bottom: 0; background: color-mix(in oklab, var(--muted) 50%, transparent); }
 @media (max-width: 640px) {
   .barra-linha.issue-barra { grid-template-columns: minmax(0, 120px) minmax(0, 1fr) 84px; padding: 6px 0; }
   table.empilha tfoot { display: block; }
+  .epico > summary { grid-template-columns: 14px minmax(0, 1fr) auto; padding: 12px; }
+  .epico > summary .barra-svg, .epico > summary > span:empty { display: none; }
+  .epico-corpo { padding-left: 8px; }
   .visoes { flex-wrap: wrap; border-radius: var(--radius-2xl); }
   .pagina-topo:has(.visoes) :is(.filtro select, .filtro input) { width: 100%; }
 }

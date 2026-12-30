@@ -2,6 +2,20 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
+## 1.5.0 (30/12/2026)
+
+A página Issues passa a mostrar os **épicos**, com o título e o estado de cada issue no GitHub.
+
+- **Por épico** é a visão de abertura: cada épico com o total, quantas issues dele fecharam e a divisão entre escrever, corrigir e auditar. Ele abre e fecha, e mostra todas as issues abaixo, em qualquer nível e de qualquer repositório, também as que não gastaram nada.
+- O total do épico soma tudo o que está abaixo mais o que foi gasto nele próprio, que tem linha separada. "Ver só este épico" leva os números e os gráficos só para ele.
+- A lista ganha o título, o link para o GitHub e o estado, com filtro e ordem por estado, a visão "Abertas com gasto" e a média por issue fechada. A busca acha também pelos labels.
+- PR que fecha várias issues: o gasto dele se divide por igual entre elas, com aviso em cada uma. Nenhuma chamada conta duas vezes.
+- A conversa que só sabia o número do PR passa para a issue que ele fecha, marcada como número deduzido. Isso diminui o "sem issue".
+- O ensaio da troca diz por que o gasto ficou sem issue e quanto a pasta dos arquivos acertaria. Só percentuais.
+- Depende do oute-kit 1.17. Sem ele, a página segue como na 1.4.2.
+
+**No servidor:** ainda não instalada.
+
 ## 1.4.2 (30/12/2026)
 
 O studio pode rodar num LXC só dele, no mesmo padrão do Draw e do Backstage.

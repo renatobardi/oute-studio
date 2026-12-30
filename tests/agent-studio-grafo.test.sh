@@ -180,6 +180,34 @@ R.anda(1)
 post(app, [prompt(R.t)])
 check("a sessão que volta deixa de estar done", grafo(app)[0]["run:c1"]["status"] == "running")
 
+# ---------------------------------------- issue, PR e o retrato do GitHub
+retrato = lambda t, tipo, num, **k: log(t, f"oute.{tipo}.snapshot", {"oute.github.repo": "dona/exemplo", f"oute.{tipo}.number": num, **{f"oute.{tipo}.{c}": v for c, v in k.items()}}, None)
+app, st, vivo, R = novo("retrato")
+post(app, [prompt(R.t, "aud")], AUDITORA)
+nos, ligas = grafo(app)
+check("só a auditoria na tela: a issue se liga ao PR, deduzida", ligas["PRODUCES|issue:exemplo/12|pr:exemplo/34"]["origin"] == "inferred")
+check("sem retrato: título e estado não medidos", all(nos[i]["data"]["title"] is None and nos[i]["data"]["state"] is None for i in ("issue:exemplo/12", "pr:exemplo/34")))
+post(app, [retrato(R.t, "pr", 34, title="Um\n título", state="open", closes="[12, 99]"), retrato(R.t, "issue", 12, title="x" * 300, state="open"), retrato(R.t, "pr", 77, title="fora", state="open")], HOST)
+nos, ligas = grafo(app)
+check("com o retrato que diz que fecha: declarada", ligas["PRODUCES|issue:exemplo/12|pr:exemplo/34"]["origin"] == "declared" and not any("/99" in i for i in {**nos, **ligas}))
+check("título numa linha só e com teto; estado do GitHub", nos["pr:exemplo/34"]["data"]["title"] == "Um título" and nos["pr:exemplo/34"]["data"]["state"] == "open" and len(nos["issue:exemplo/12"]["data"]["title"]) == 160)
+check("retrato de quem não está na tela não vira nó", "pr:exemplo/77" not in nos)
+post(app, [prompt(R.t)], {**AUTORA, "oute.task.pr": "34"})
+nos, ligas = grafo(app)
+check("PRODUCES: de quem escreve para o PR, no lugar da issue", "PRODUCES|run:c1|pr:exemplo/34" in ligas and "PRODUCES|issue:exemplo/12|pr:exemplo/34" not in ligas and "PRODUCES|run:aud|pr:exemplo/34" not in ligas)
+R.anda(3)
+post(app, [retrato(R.t - 1, "pr", 34, title="Um título", state="merged")], HOST)
+post(app, [retrato(R.t - 2, "pr", 34, title="velho", state="open")], HOST)
+x = grafo(app)[0]["pr:exemplo/34"]
+check("PR que entrou: done; o retrato mais velho que chega depois não vale", (x["status"], x["data"]["state"], x["data"]["title"]) == ("done", "merged", "Um título"))
+quente = V.Vivo(R)
+quente.aquece(st)
+check("e continua depois de reiniciar", {x["id"]: x for x in quente.foto()["grafo"]["nodes"]}["pr:exemplo/34"]["data"]["title"] == "Um título")
+post(app, [retrato(R.t, "issue", 12, title="t", state="closed")], HOST)
+check("issue fechada com trabalho vivo segue rodando", grafo(app)[0]["issue:exemplo/12"]["status"] == "running")
+R.anda(200)
+check("e, com todos quietos, está concluída", grafo(app)[0]["issue:exemplo/12"]["status"] == "done")
+
 # ---------------------------------------- subagentes
 app, st, vivo, R = novo("subagentes")
 A1, A2 = {"agent_id": "a1", "agent.name": "Explore", "query_source": "agent:builtin"}, {"agent_id": "a2", "parent_agent_id": "a1", "query_source": "agent:custom"}
@@ -235,7 +263,7 @@ for vez in range(12):
     if base is None:
         base = (sem_rev(nos), ligas)
         check("a rodada inteira dá os nós e as ligações esperados", set(nos) == {"agent:maquina-a/coordenadora", "agent:maquina-a/autora", "agent:maquina-a/auditora", "issue:exemplo/12", "run:coord", "run:c1",
-              "run:c1/a1", "run:c1/a2", "run:aud", "pr:exemplo/34", "gate:p-1"} and len(ligas) == 10)
+              "run:c1/a1", "run:c1/a2", "run:aud", "pr:exemplo/34", "gate:p-1"} and len(ligas) == 11)
     antes = json.dumps([tela.nos, tela.ligas])
     ruins["foto + mudanças = foto nova"] += dif(tela.nos, nos) + dif(tela.ligas, ligas)
     ruins["a ordem dos lotes não muda o grafo"] += dif(sem_rev(nos), base[0]) + dif(ligas, base[1])

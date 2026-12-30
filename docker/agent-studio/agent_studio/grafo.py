@@ -8,6 +8,8 @@ dão sempre uma foto nova.
 `pr:<repo>/<n>` e `gate:<id do pedido>`. O commit do PR ainda não chega (oute-kit#60): quando chegar, o id ganha `@<commit>`.
 
 **Ligações:** só o que um fato diz. Ponta que ainda não chegou segura a ligação, e fato sem sessão vira nó sozinho.
+`PRODUCES` vai da execução que escreve ou corrige para o PR. Sem ela na tela, vai da issue: declarada se o retrato do GitHub diz que o PR a
+fecha, deduzida se só a auditoria liga os dois. Título e estado de issue e PR vêm desse retrato (oute-kit 1.17); sem ele, `null`.
 `origin` diz se foi declarada por um evento (`declared`) ou deduzida (`inferred`).
 
 **Mudanças** (`tipo` do `fato`): `node.upsert`, `node.patch`, `node.remove`, `edge.upsert`, `edge.remove` e `metric`. A ordem geral é a
@@ -16,12 +18,15 @@ traz só os campos que mudaram. Tokens, custo e duração saem em `metric`, no m
 
 O que não foi medido é `null` ou `unknown`. Título de pedido, comando e prompt não entram: os rótulos são montados aqui.
 """
+from .retratos import ISSUE, PR
 from .state import iso
 
 SEC = 1_000_000_000
 METRICA_NS = SEC
 METRICAS = ("tokens", "cost_usd", "duration_ms")
 _STATUS = {"esperando": "waiting", "erro": "failed", "ferramenta": "running", "pensando": "running", "quieta": "unknown"}
+_SEM = (0, None, None, ())       # issue ou PR sem retrato do GitHub
+_LEITORAS = ("auditora", "revisora")
 _TIPO = {"auditora": "audit", "corretora": "fix", "revisora": "review"}
 
 
@@ -53,6 +58,8 @@ def calcula(vivo, publicas, agora):
         nos.setdefault(i, _no(i, kind, "unknown", label, origin, data))
         de.setdefault(i, []).append(run)
 
+    autoras, lidas = set(), {}   # PRs com quem os escreve na tela; PR -> issues das auditorias dele
+
     coordenadoras = {}
     for s in vivo.sessoes.values():
         if s.papel == "coordenadora":
@@ -72,15 +79,24 @@ def calcula(vivo, publicas, agora):
         repo, issue = (s.repo, s.issue) if s.issue else (s.repo or aberta[1], aberta[2]) if aberta else (None, None)
         if repo and issue:
             i = f"issue:{repo}/{issue}"
-            cresce(i, "issue", f"Issue {issue}", "declared", {"repo": repo, "number": issue, "title": None, "priority": None}, run)
+            _, titulo, situacao, _ = vivo.retratos.get((ISSUE, f"{repo}#{issue}"), _SEM)
+            cresce(i, "issue", f"Issue {issue}", "declared", {"repo": repo, "number": issue, "title": titulo, "priority": None, "state": situacao}, run)
             liga("SPAWNED", i, run, "declared", s.abriu)
         # o evento diz que a rodada abriu esta sessão, mas não qual sessão é a coordenadora: com mais de uma, não há como saber
         if aberta and len(donas := coordenadoras.get(s.rodada, ())) == 1 and donas[0] is not s:
             liga("SPAWNED", f"run:{donas[0].id}", run, "inferred", aberta[0])
-        if s.fase == "qa" and s.pr and s.repo:
+        if s.pr and s.repo:
             i = f"pr:{s.repo}/{s.pr}"
-            nos.setdefault(i, _no(i, "artifact", "unknown", f"PR {s.pr}", "declared", {"type": "pr", "repo": s.repo, "number": s.pr, "commit": None}))
-            liga("CONSUMES", run, i, "declared", s.abriu)
+            _, titulo, situacao, _ = vivo.retratos.get((PR, (s.repo, s.pr)), _SEM)
+            nos.setdefault(i, _no(i, "artifact", "done" if situacao == "merged" else "unknown", f"PR {s.pr}", "declared",
+                                  {"type": "pr", "repo": s.repo, "number": s.pr, "commit": None, "title": titulo, "state": situacao}))
+            if s.fase == "qa" or s.papel in _LEITORAS:
+                liga("CONSUMES", run, i, "declared", s.abriu)
+                if repo == s.repo and issue:
+                    lidas.setdefault(i, {}).setdefault(issue, s.abriu)
+            else:
+                autoras.add(i)
+                liga("PRODUCES", run, i, "declared", s.abriu)
         for x in s.subs.values():
             i, (estado, desde, ferramenta, estacao) = f"run:{x.id}", vivo._estado(x, agora, None)
             fim = x.fim if x.fim >= x.ultimo else 0
@@ -88,10 +104,18 @@ def calcula(vivo, publicas, agora):
                          _run(x, estado, iso(fim or desde), ferramenta, estacao, "subagent", fim))
             liga("SPAWNED", f"run:{s.id}/{x.pai}" if x.pai else run, i, "declared", x.abriu)
 
+    for i in [i for i, x in nos.items() if x["kind"] == "artifact" and i not in autoras]:
+        repo, desde = nos[i]["data"]["repo"], lidas.get(i, {})
+        t, _, _, fecha = vivo.retratos.get((PR, (repo, nos[i]["data"]["number"])), _SEM)
+        for issue in {*fecha, *desde}:
+            liga("PRODUCES", f"issue:{repo}/{issue}", i, "declared" if issue in fecha else "inferred", desde.get(issue, t))
+
     for i, runs in de.items():
         nos[i]["status"] = _junta(nos[r]["status"] for r in runs)
         if nos[i]["kind"] == "agent":
             nos[i]["data"]["runs"] = len(runs)
+        elif nos[i]["data"]["state"] == "fechada" and nos[i]["status"] == "unknown":
+            nos[i]["status"] = "done"
     for k, (t, host, dona) in vivo.pedidos.items():
         i, pergunta = f"gate:{k}", k.startswith("rodada:")
         nos[i] = _no(i, "gate", "waiting", "Pergunta da rodada" if pergunta else "Pedido", "declared",

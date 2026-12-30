@@ -33,7 +33,7 @@ from fastapi import Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from . import estacao as est_mod
+from . import estacao as est_mod, retratos as retratos_mod
 from . import grafo as grafo_mod
 from .issues import number
 from .state import SNAPSHOT_EVENT, SNAPSHOT_MAX, iso
@@ -165,6 +165,7 @@ class Vivo:
         self.ultima = 0                  # o último fato de qualquer sessão, para a tela sem ninguém trabalhando
         self.abertas_por = OrderedDict() # (rodada, nome da sessão) -> (hora, repositório, issue) do `session.spawned`
         self.removidas = OrderedDict()   # tarefa -> hora em que foi removida
+        self.retratos = {}               # (evento, chave) -> (hora, título, estado, issues que o PR fecha), o mais novo do GitHub
         self.grafo = grafo_mod.Grafo()
         self.vistos = OrderedDict()      # dedupe_key -> hora do fato
         self.ordem = 0
@@ -197,6 +198,15 @@ class Vivo:
                         self._proxy(t, r, agora)
             self._publica(agora)
 
+    def _retrato(self, nome, a, t):
+        """O que o kit leu do GitHub. O título é texto de fora: sai numa linha só, com teto."""
+        lido = retratos_mod.parse(nome, a)
+        if not lido or t < self.retratos.get((nome, lido[0]), (0,))[0]:
+            return
+        titulo = a.get("oute.issue.title" if nome == retratos_mod.ISSUE else "oute.pr.title")
+        titulo = " ".join(titulo.split())[:160] if isinstance(titulo, str) else ""
+        self.retratos[(nome, lido[0])] = (t, titulo or None, _nome(lido[1]["state"]), tuple(lido[1].get("closes", ())))
+
     def _novo(self, chave, t):
         if chave in self.vistos:
             return False
@@ -210,6 +220,9 @@ class Vivo:
         if nome in _GATE:
             if agora - t <= PEDIDO_NS:
                 self._gate(nome, t, r, a, res)
+            return
+        if nome in (retratos_mod.ISSUE, retratos_mod.PR):
+            self._retrato(nome, a, t)
             return
         sid, ev = _nome(r.get("session_id")), _EVENTOS.get(nome)
         if not sid:
@@ -627,6 +640,7 @@ class Vivo:
             return [dict(zip(cols.split(", "), x)) for x in linhas], hosts, ultima
 
         linhas, hosts, ultima = store.read_free(le, "pulso")
+        fotos = store.read_free(lambda con: list(retratos_mod.latest(con)), "pulso")
         for r in linhas:
             r["_attrs"], r["_res"] = json.loads(r.pop("attributes") or "{}"), json.loads(r.pop("resource_attributes") or "{}")
         with self.trava:
@@ -634,6 +648,8 @@ class Vivo:
             for h, t in hosts:
                 if _nome(h) and t <= agora + FUTURO_NS:
                     self.maquinas[h] = max(self.maquinas.get(h, 0), min(t, agora))
+            for nome, a, t in fotos:
+                self._retrato(nome, a, t)
             self.aplica("logs", linhas)
         self._aquece_presas(store, agora)
 

@@ -108,7 +108,7 @@
 {% macro vistos(items, id, decisao=false) %}
 {% if items %}
 <details class="vistos" id="{{ id }}" data-vistos="{{ items|length }}">
-  <summary>vistos ({{ items|length }})</summary>
+  <summary>{{ "Decisões vistas" if decisao else "Alertas vistos" }} ({{ items|length }})</summary>
   <ul>
     {% for it in items %}
     <li data-visto="{{ it.ack.target }}" data-visto-em="{{ it.ack.acked_at or '' }}" data-vale-ate="{{ it.ack.expires_at or '' }}">

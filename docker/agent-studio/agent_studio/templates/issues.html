@@ -4,17 +4,20 @@
 {% from "_macros.html" import filter, tile, ta, tb, rodape, badge, conv_name, icon with context %}
 {% from "_graficos_issues.html" import por_dia, linha, legenda, cor, barra with context %}
 {% macro github(r) %}{% if r.github %}<a href="https://github.com/{{ r.github }}/issues/{{ r.number }}" rel="noopener noreferrer">{{ nome_issue(r) }}</a>{% else %}{{ nome_issue(r) }}{% endif %}{% endmacro %}
+{% macro voltas(r) %}{% if not r.source %}—{% elif r.audits is none %}<span title="sem auditoria registrada nesta data">—</span>{% else %}{{ r.audits|num }}{% endif %}{% endmacro %}
+{% macro estado_epico(s) %}{{ {"aberta": "aberto", "fechada": "fechado"}.get(s, s) }}{% endmacro %}
+{% macro fechadas(e) %}{{ e.closed|num }} de {{ e.below|num }} {{ "fechada" if e.below == 1 else "fechadas" }}{% endmacro %}
 {% macro usd_ou(v) %}{% if v is none %}—{% else %}{{ v|usd2 }}{% endif %}{% endmacro %}
 {% macro data_curta(d) %}{% if d %}{{ d[8:10] }}/{{ d[5:7] }}/{{ d[:4] }}{% else %}—{% endif %}{% endmacro %}
 {# uma linha de issue; `proprio` = o gasto do épico nele mesmo #}
 {% macro linha_issue(r, proprio=false) %}
-  <tr data-issue="{{ r.issue }}" data-usd="{{ r.usd }}" data-auditorias="{{ r.audits }}" data-origem="{{ r.source or '' }}"{% if proprio %} data-proprio{% endif %}>
+  <tr data-issue="{{ r.issue }}" data-usd="{{ r.usd }}" data-auditorias="{{ 0 if r.audits is none else r.audits }}" data-origem="{{ r.source or '' }}"{% if proprio %} data-proprio{% endif %}>
     <td class="prim"><strong class="issue-nome">{% if proprio %}O próprio épico{% else %}{{ r.title or nome_issue(r) }}{% endif %}</strong>
       <span class="sub">{{ github(r) }}{% for p in r.prs %}{{ " · PR " if loop.first else ", " }}{{ p }}{% endfor %}{% if r.source == "deduzida" %} {{ badge("número deduzido", "contorno") }}{% endif %}{% for p in r.shared %} {{ badge("dividido, PR " ~ p, "contorno") }}{% endfor %}</span>
-      <span class="so-celular-linha">{% if r.state %}{{ r.state }} · {% endif %}{% for s in stages if r.stages.get(s) %}{{ labels[s] }} {{ r.stages[s]|usd2 }} · {% endfor %}{{ r.audits|num }} {{ "auditoria" if r.audits == 1 else "auditorias" }}</span></td>
+      <span class="so-celular-linha">{% if r.state %}{{ r.state }} · {% endif %}{% for s in stages if r.stages.get(s) %}{{ labels[s] }} {{ r.stages[s]|usd2 }} · {% endfor %}{% if r.audits is none %}auditorias sem registro{% else %}{{ r.audits|num }} {{ "auditoria" if r.audits == 1 else "auditorias" }}{% endif %}</span></td>
     {% if d.github %}<td class="sec">{{ r.state or "—" }}</td>{% endif %}
     {% for s in stages %}<td class="n sec">{{ usd_ou(r.stages.get(s)) }}</td>{% endfor %}
-    <td class="n sec">{{ r.audits|num if r.source else "—" }}</td>
+    <td class="n sec">{{ voltas(r) }}</td>
     <td class="n"><strong>{% if r.source %}{{ r.usd|usd2 }}{% else %}—{% endif %}</strong>{% if r.unpriced %}<span class="fino">{{ r.unpriced|calls }} sem preço</span>{% endif %}</td>
     <td class="sec">{{ data_curta(r.last_day) }}</td>
   </tr>
@@ -33,7 +36,7 @@
 <details class="epico{% if nivel %} dentro{% endif %}" data-epico="{{ e.issue }}" data-usd="{{ e.usd }}" data-abaixo="{{ e.below }}"{% if f.epico or (nivel == 0 and (f.busca or f.voltas or f.origem)) %} open{% endif %}>
   <summary>{{ icon("chevron-right", 14) }}
     <span class="epico-nome"><strong class="issue-nome">{{ e.title or nome_issue(e) }}</strong>
-      <span class="sub">Épico {{ nome_issue(e) }}{% if e.state %} · {{ e.state }}{% endif %} · {{ e.closed|num }} de {{ e.below|num }} fechadas{% if e.seen != e.below %} · {{ e.seen|num }} de {{ e.below|num }} com o filtro{% endif %}</span></span>
+      <span class="sub">Épico {{ nome_issue(e) }}{% if e.state %} · {{ estado_epico(e.state) }}{% endif %} · {{ fechadas(e) }}{% if not e.state %} das que o studio conhece · título e estado não chegam: o oute-kit não lê este repositório{% endif %}{% if e.seen != e.below %} · {{ e.seen|num }} de {{ e.below|num }} com o filtro{% endif %}</span></span>
     {{ barra(e, topo, labels) }}
     <strong class="valor">{{ e.usd|usd2 }}</strong>
   </summary>
@@ -78,7 +81,7 @@
 </div>
 {% if d.epic %}<section class="cartao bloco epico-topo" data-epico-atual="{{ d.epic.issue }}">
   <h2>{{ d.epic.title or nome_issue(d.epic) }}</h2>
-  <p class="nota">Épico {{ github(d.epic) }}{% if d.epic.state %} · {{ d.epic.state }}{% endif %} · {{ d.epic.closed|num }} de {{ d.epic.below|num }} fechadas. Os números e os gráficos abaixo são só deste épico. <a href="{{ clear_url }}">Ver todos</a></p>
+  <p class="nota">Épico {{ github(d.epic) }}{% if d.epic.state %} · {{ estado_epico(d.epic.state) }}{% endif %} · {{ fechadas(d.epic) }}. Os números e os gráficos abaixo são só deste épico. <a href="{{ clear_url }}">Ver todos</a></p>
 </section>{% endif %}
 <p class="aviso" data-estimativa="{{ custo }}">{% if custo == "pago" %}<strong>Parte da mensalidade.</strong> A mensalidade de cada dia, dividida entre as chamadas daquele dia conforme o preço de lista de cada uma. Num dia fraco, a mesma chamada leva uma parte maior.{% else %}<strong>Preço de lista.</strong> Quanto as chamadas custariam pela tabela de preços da API. É uma estimativa para comparar issues, não o que foi pago: a assinatura tem preço fixo.{% endif %}</p>
 {% if not complete %}<p class="aviso" role="status" data-incompleto>O histórico ainda está sendo lido. Por enquanto, parte do gasto pode aparecer em "sem issue". Recarregue em um minuto.</p>{% endif %}
@@ -88,12 +91,11 @@
   {% call tile("Gasto no período", "receipt") %}{% if d.estimated %}≈ {% endif %}{{ d.total|usd2 }}<small class="fino">{{ d.rows|length|num }} {{ "issue" if d.rows|length == 1 else "issues" }}{% if d.unpriced %}, {{ d.unpriced|calls }} sem preço de fora{% endif %}</small>{% endcall %}
   {% if d.github %}{% call tile("Média por issue fechada", "circle-dot") %}{{ d.closed.mean|usd2 }}<small class="fino">{{ d.closed.n|num }} {{ "fechada" if d.closed.n == 1 else "fechadas" }} com gasto</small>{% endcall %}
   {% else %}{% call tile("Média por issue", "circle-dot") %}{{ d.mean|usd2 }}<small class="fino">só o que tem issue</small>{% endcall %}{% endif %}
-  {% call tile("Auditar e corrigir", "repeat") %}{{ d.review_share|pct }}<small class="fino">do gasto das issues</small>{% endcall %}
+  {% call tile("Auditar e corrigir", "repeat") %}{{ d.review_share|pct }}<small class="fino">do gasto das issues{% if d.unrecorded %}; registro desde {{ data_curta(d.since|string if d.since else "")[:5] if d.since else "nunca" }}{% endif %}</small>{% endcall %}
   {% call tile("Sem issue", "info") %}{{ d.rest_share|pct }}<small class="fino">{% if d.by_issue %}fora do filtro{% else %}{{ d.rest.usd|usd2 }}{% endif %}</small>{% endcall %}
 </div>
 {% endcall %}
 <div class="graficos" id="graficos-issues">
-<div class="coluna-graficos">
 {% call fragment("gasto-dia") %}
 <section class="cartao bloco grafico" data-grafico="issues-dia" data-usd="{{ d.total }}">
   <div class="grafico-topo"><h2>Gasto por dia</h2><span class="nota">{{ d.total|usd2 }}</span></div>
@@ -106,11 +108,11 @@
   <div class="grafico-topo"><h2>Gasto médio pelo número de auditorias</h2></div>
   {% for r in d.bands %}{% call linha(r, r.label, labels) %}{{ r.issues|num }} {{ "issue" if r.issues == 1 else "issues" }}{% endcall %}{% else %}<p class="nota">{{ vazio() }}</p>{% endfor %}
   {% if d.bands %}{{ legenda([f.etapa] if f.etapa else stages, labels) }}{% endif %}
+  {% if d.unrecorded %}<p class="nota" data-sem-registro="{{ d.unrecorded }}">{% if d.since %}A primeira auditoria registrada é de {{ data_curta(d.since|string) }}. Issue que só gastou antes disso fica em "sem registro": pode ter tido revisão, e o gasto dela está em Escrever.{% else %}Nenhuma auditoria foi registrada até hoje.{% endif %}</p>{% endif %}
 </section>
 {% endcall %}
-</div>
 {% call fragment("mais-caras") %}
-<section class="cartao bloco grafico" data-grafico="issues-caras">
+<section class="cartao bloco grafico largo" data-grafico="issues-caras">
   <div class="grafico-topo"><h2>Issues que mais gastaram</h2><span class="nota">{% if d.rows|length > d.top|length %}{{ d.top|length }} de {{ d.rows|length|num }}{% endif %}</span></div>
   {% for r in d.top %}{% call linha(r, "#" ~ r.number ~ " " ~ (r.title or r.repo or ""), labels) %}{{ r.repo or "sem repositório" }}{% endcall %}{% else %}<p class="nota">{{ vazio() }}</p>{% endfor %}
   {% if d.top %}{{ legenda([f.etapa] if f.etapa else stages, labels) }}{% endif %}
@@ -121,11 +123,11 @@
 {% if d.mode == "epico" %}
 <nav class="ordenar" aria-label="Ordenar os épicos">Ordenar por:{% for k, nome in (("total", "total"), ("auditorias", "auditorias"), ("auditar", "gasto em auditar"), ("ultimo", "último gasto"), ("issue", "número")) %} <a href="{{ t.sort_link(k) }}"{% if t.state.order == k %} aria-current="true"{% endif %}>{{ nome }}{% if t.state.order == k %}{{ icon("chevron-up" if t.state.direction == "asc" else "chevron-down", 12) }}{% endif %}</a>{% endfor %}</nav>
 <div class="cartao epicos" data-total-usd="{{ d.issues_usd }}">
-  {% set topo = [d.epics|map(attribute="usd")|max, d.no_epic|sum(attribute="usd")]|max if d.epics else 0 %}
+  {% set topo = d.epics|map(attribute="usd")|max if d.epics else 0 %}
   {% for e in t.rows %}{{ epico(e, topo) }}{% endfor %}
   {% if d.no_epic %}
   <details class="epico" data-sem-epico data-usd="{{ d.no_epic|sum(attribute='usd') }}"{% if not d.epics %} open{% endif %}>
-    <summary>{{ icon("chevron-right", 14) }}<span class="epico-nome"><strong class="issue-nome">Fora de épico</strong><span class="sub">{{ d.no_epic|length|num }} {{ "issue" if d.no_epic|length == 1 else "issues" }} com gasto</span></span><span></span><strong class="valor">{{ d.no_epic|sum(attribute="usd")|usd2 }}</strong></summary>
+    <summary>{{ icon("chevron-right", 14) }}<span class="epico-nome"><strong class="issue-nome">Fora de épico</strong><span class="sub">{% set sem = d.no_epic|selectattr("state", "none")|list|length %}{{ d.no_epic|length|num }} {{ "issue" if d.no_epic|length == 1 else "issues" }} com gasto{% if d.github %}: {{ (d.no_epic|length - sem)|num }} sem issue mãe no GitHub{% if sem %}, {{ sem|num }} de repositório que o oute-kit não lê{% endif %}{% endif %}</span></span><span></span><strong class="valor">{{ d.no_epic|sum(attribute="usd")|usd2 }}</strong></summary>
     <div class="epico-corpo"><div class="rolagem"><table class="issues empilha" data-tabela>{{ cabecalho() }}<tbody>{% for r in d.no_epic[:20] %}{{ linha_issue(r) }}{% endfor %}</tbody></table></div>
     {% if d.no_epic|length > 20 %}<p class="nota">As 20 que mais gastaram. <a href="{{ no_epic_url }}">Ver as {{ d.no_epic|length|num }}</a></p>{% endif %}</div>
   </details>
@@ -159,12 +161,12 @@
 <h2>Sem issue</h2>
 <div class="cartao rolagem">
 <table class="issues empilha" data-sem-issue="{{ d.rest.usd }}">
-  <thead><tr><th>Conversas que mais gastaram</th><th class="n">Total ({{ custo_nome() }})</th></tr></thead>
+  <thead><tr><th>Conversas que mais gastaram</th><th>Onde</th><th>Primeira chamada no período</th><th class="n">Total ({{ custo_nome() }})</th></tr></thead>
   <tbody>
-  {% for c in d.rest.loose %}<tr><td class="prim">{{ conv_name(c.conversation, com_custo("/conversa?id=" ~ (c.conversation|urlencode))) }}</td><td class="n">{{ c.usd|usd2 }}</td></tr>{% endfor %}
+  {% for c in d.rest.loose %}<tr data-solta="{{ c.conversation }}"><td class="prim"><strong class="issue-nome">{{ c.work }}</strong><span class="sub"><a href="{{ com_custo("/conversa?id=" ~ (c.conversation|urlencode)) }}">{{ c.conversation|nome }}</a></span></td><td class="sec">{{ c.repo or "sem repositório" }}{% if c.phase %} · fase {{ c.phase }}{% endif %}{% if c.host %} · {{ c.host }}{% endif %}</td><td class="sec">{% if c.first %}{{ c.first|ts }}{% else %}—{% endif %}</td><td class="n">{{ c.usd|usd2 }}</td></tr>{% endfor %}
   </tbody>
-  <tfoot><tr><td class="prim">Tudo o que não tem issue, {{ d.rest.calls|calls }}</td><td class="n"><strong>{{ d.rest.usd|usd2 }}</strong></td></tr>
-  {% if d.rest.idle_usd %}<tr data-sem-uso="{{ d.rest.idle_usd }}"><td class="prim">Mensalidade dos dias sem uso</td><td class="n"><strong>{{ d.rest.idle_usd|usd2 }}</strong></td></tr>{% endif %}</tfoot>
+  <tfoot><tr><td class="prim">Tudo o que não tem issue, {{ d.rest.calls|calls }}</td><td class="sec"></td><td class="sec"></td><td class="n"><strong>{{ d.rest.usd|usd2 }}</strong></td></tr>
+  {% if d.rest.idle_usd %}<tr data-sem-uso="{{ d.rest.idle_usd }}"><td class="prim">Mensalidade dos dias sem uso</td><td class="sec"></td><td class="sec"></td><td class="n"><strong>{{ d.rest.idle_usd|usd2 }}</strong></td></tr>{% endif %}</tfoot>
 </table>
 </div>
 <p class="nota">Quem conduz as rodadas, os serviços e as conversas avulsas não são de uma issue. As sessões na nuvem não mandam telemetria e não aparecem aqui.</p>

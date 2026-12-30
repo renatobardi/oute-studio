@@ -617,8 +617,9 @@ th[aria-sort="ascending"] a.ordem, th[aria-sort="descending"] a.ordem { color: v
 /* o fio da cor do cartão separa as fatias vizinhas */
 .coluna rect[class^="e-"], .issue-barra rect { stroke: var(--card); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .barra-linha.issue-barra { grid-template-columns: minmax(0, 220px) minmax(0, 1fr) 92px; }
-.coluna-graficos { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.graficos > .largo { grid-column: 1 / -1; }
 .issue-barra .rotulo { font-size: 13px; }
+.largo > .barra-linha.issue-barra { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) 92px; }
 .eixo-x.centro span { text-align: center; overflow: visible; }
 .visoes a { min-width: 0; white-space: nowrap; }
 .issue-nome { font-weight: 500; }

@@ -2,6 +2,19 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
+## 1.8.4 (30/12/2026)
+
+Ajustes da página Issues, depois de vista com os dados reais.
+
+- **Auditorias sem registro:** a issue que só gastou antes da primeira auditoria registrada não aparece mais como "nenhuma". Ela fica em "sem registro", e a página diz desde que dia há registro.
+- **Issues que mais gastaram** ocupa a linha inteira, com mais espaço para o título. Antes sobrava metade da linha.
+- **Sem issue:** cada conversa diz que trabalho foi (condução de rodada, auditoria de um PR, sessão ou conversa avulsa), o repositório, a fase, a máquina e quando começou.
+- **Fora de épico** diz quantas issues não têm issue mãe no GitHub e quantas são de repositório que o oute-kit não lê. O épico sem título diz o motivo.
+- A barra dos épicos usa a escala dos épicos, e o épico fica no masculino: "aberto" e "fechado". Épico sem gasto e com tudo fechado não aparece mais.
+- Em todas as páginas, "vistos" passa a dizer do que se trata: "Alertas vistos" e "Decisões vistas".
+
+**No servidor:** ainda não instalada.
+
 ## 1.8.3 (30/12/2026)
 
 A troca foi feita em 30/12/2026, e o `admin/trocar-lxc` fica com o que ela ensinou.

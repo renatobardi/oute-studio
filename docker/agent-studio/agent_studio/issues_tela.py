@@ -120,7 +120,7 @@ def _blank(key, node, info=None):
             "unpriced": 0}
 
 
-def _rows(fine, known, nodes, prs):
+def _rows(fine, known, nodes, prs, since=None):
     """Uma linha por issue com gasto, com os fatos dela."""
     of_issue = {}
     for (repo, num), p in prs.items():
@@ -141,7 +141,9 @@ def _rows(fine, known, nodes, prs):
         if f["stage"] == "auditar":
             r["audited"].add(f["conversation"])
     for r in out.values():
-        r["audits"], r["source"], r["shared"] = len(r.pop("audited")), _source(r.pop("sources")), sorted(r.pop("split"))
+        if not r["audited"] and (since is None or max(f["day"] for f in r["facts"]) < since):
+            r["audited"] = None   # o gasto todo é de antes da primeira auditoria registrada: não se sabe
+        r["audits"], r["source"], r["shared"] = (lambda a: a if a is None else len(a))(r.pop("audited")), _source(r.pop("sources")), sorted(r.pop("split"))
     return list(out.values())
 
 
@@ -192,21 +194,36 @@ def _bars(rows):
 
 def _bands(rows):
     out = []
-    for low, high, label in BANDS:
-        got = [r for r in rows if r["audits"] >= low and (high is None or r["audits"] <= high)]
+    for low, high, label in ((None, None, "sem registro"), *BANDS):
+        got = [r for r in rows if (r["audits"] is None if low is None else r["audits"] is not None and r["audits"] >= low and (high is None or r["audits"] <= high))]
         if got:
             stages = {s: sum(r["stages"].get(s) or 0 for r in got) / len(got) for s in STAGES}
             out.append({"label": label, "issues": len(got), "stages": stages, "usd": sum(stages.values())})
     return _bars(out)
 
 
-def _loose(rest):
+def _loose(rest, about):
     """As conversas sem issue que mais gastaram (a chamada de serviço não tem conversa)."""
     acc = {}
     for f in rest:
         if f["conversation"]:
             acc[f["conversation"]] = acc.get(f["conversation"], 0) + f["usd"]
-    return sorted(({"conversation": c, "usd": v} for c, v in acc.items() if v > 0), key=lambda r: (-r["usd"], r["conversation"]))[:LOOSE]
+    top = sorted(((c, v) for c, v in acc.items() if v > 0), key=lambda r: (-r[1], r[0]))[:LOOSE]
+    return [{"conversation": c, "usd": v, "work": _work(rest, c, about.get(c) or {}), **(about.get(c) or {"repo": None, "phase": None, "host": None, "first": None})}
+            for c, v in top]
+
+
+def _work(rest, conv, a):
+    """Que trabalho foi a conversa sem issue, pelo que a telemetria diz dela."""
+    pr = next((f["pr"] for f in rest if f["conversation"] == conv and f["pr"]), None)
+    audit = any(f["stage"] == "auditar" for f in rest if f["conversation"] == conv)
+    if pr:
+        return f"{'Auditoria' if audit else 'Correção'} do PR {pr}, sem issue ligada"
+    if a.get("slug") == "condutor":
+        return "Condução de rodada"
+    if a.get("slug"):
+        return "Sessão " + a["slug"].replace("-", " ")
+    return "Auditoria sem PR" if audit else "Conversa avulsa"
 
 
 def _below(key, down):
@@ -239,14 +256,15 @@ def _epics(rows, f, repo, nodes, up, down):
         all_ = [*parts, *([row] if own else [])]
         stages = {s: sum(p["stages"].get(s) or 0 for p in all_) for s in STAGES if any(s in p["stages"] for p in all_)}
         under = _below(key, down)[1:]
-        return {**row, "parts": parts, "own": own, "stages": stages, "usd": sum(p["usd"] for p in all_), "audits": sum(p["audits"] for p in all_),
+        return {**row, "parts": parts, "own": own, "stages": stages, "usd": sum(p["usd"] for p in all_), "audits": sum(p["audits"] or 0 for p in all_),
                 "last_day": max((p["last_day"] for p in all_ if p["last_day"]), default=None), "unpriced": sum(p["unpriced"] for p in all_),
                 "below": len(under), "closed": sum(nodes[k]["state"] == "fechada" for k in under), "seen": sum((p.get("seen") or 0) + 1 for p in parts)}
 
     tops = [f["epico"]] if f["epico"] in down else [k for k in down if k not in up] if not f["epico"] else []
     got = [e for e in map(make, tops) if e]
     # sem filtro, o épico fechado em que nada se gastou no período fica de fora
-    return [e for e in got if e["usd"] or e["state"] != "fechada" or f["epico"] or f["estado"] or f["busca"]]
+    done = lambda e: e["state"] == "fechada" or (e["state"] is None and e["closed"] == e["below"])   # noqa: E731
+    return [e for e in got if e["usd"] or not done(e) or f["epico"] or f["estado"] or f["busca"]]
 
 
 def sort_parts(epics, state):
@@ -266,9 +284,9 @@ def build(data, f, repo=""):
     models = sorted({x["model"] for x in fine if x["model"] and x["model"] != rateio.NO_USE} | ({f["modelo"]} if f["modelo"] else set()))
     keep = lambda x: (not f["etapa"] or x["stage"] == f["etapa"]) and (not f["modelo"] or x["model"] == f["modelo"])   # noqa: E731
     rows = []
-    for r in _rows(fine, data["known"], nodes, data["prs"]):
+    for r in _rows(fine, data["known"], nodes, data["prs"], data["audited_since"]):
         facts = [x for x in r["facts"] if keep(x)]
-        if not facts or (f["origem"] and r["source"] != f["origem"]) or (f["voltas"] and r["audits"] < int(f["voltas"])) or (f["busca"] and not _matches(r, f["busca"])) \
+        if not facts or (f["origem"] and r["source"] != f["origem"]) or (f["voltas"] and (r["audits"] or 0) < int(f["voltas"])) or (f["busca"] and not _matches(r, f["busca"])) \
                 or (f["estado"] and r["state"] != f["estado"]) or (inside is not None and r["issue"] not in inside) \
                 or (f["epico"] == NO_EPIC and (r["issue"] in up or r["issue"] in down)):
             continue
@@ -290,12 +308,12 @@ def build(data, f, repo=""):
     epics = _epics(rows, f, repo, nodes, up, down) if mode == "epico" else []
     under = _below(f["epico"], down)[1:] if inside is not None and f["epico"] in nodes else []
     return {"rows": rows, "models": models, "by_issue": by_issue, "any": bool(fine), "stages": spent, "issues_usd": issues_usd, "total": total,
-            "rest": {"usd": rest_usd, "calls": sum(x["calls"] for x in rest), "idle_usd": idle_usd, "loose": _loose(rest)},
+            "rest": {"usd": rest_usd, "calls": sum(x["calls"] for x in rest), "idle_usd": idle_usd, "loose": _loose(rest, data["about"])},
             "mean": issues_usd / len(rows) if rows else None, "review_share": (spent["corrigir"] + spent["auditar"]) / issues_usd if issues_usd else None,
             "rest_share": rest_usd / total if total and not by_issue else None, "deduced": sum(r["source"] == issues_mod.DEDUCED for r in rows),
             "unpriced": sum(x["unpriced"] for x in everything), "estimated": any(x["estimated"] for x in everything),
             "days": _days(facts, [*rest, *idle]), "top": _bars(ranked[:TOP]), "bands": _bands(rows),
-            "github": bool(nodes), "mode": mode, "epics": epics, "no_epic": [r for r in ranked if r["issue"] not in up and r["issue"] not in down],
+            "github": bool(nodes), "since": data["audited_since"], "unrecorded": sum(r["audits"] is None for r in rows), "mode": mode, "epics": epics, "no_epic": [r for r in ranked if r["issue"] not in up and r["issue"] not in down],
             "closed": {"n": len(closed), "mean": sum(closed) / len(closed) if closed else None},
             "epic": {**_blank(f["epico"], nodes[f["epico"]]), "below": len(under), "closed": sum(nodes[k]["state"] == "fechada" for k in under)}
             if inside is not None and f["epico"] in nodes else None}

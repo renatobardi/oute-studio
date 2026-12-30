@@ -74,6 +74,7 @@ call("e483", 1.5, task__issue="483", task__slug="483-parte")
 call("a587", 0.9, task__issue="565", task__pr="587", phase="qa", task__slug="audita-x-587")
 call("b587", 0.3, task__pr="587", phase="qa", task__slug="audita-y-587")
 call("solta", 0.7, task=False, folder="/workspace/.worktrees/w/loja-12-filtro/b.py")
+call("cond", 0.1, task__slug="condutor")
 call("pr9", 0.3, task__pr="9", phase="qa", task__slug="audita-x-9")
 st = db.flush()
 st.classify_issues(force=True)
@@ -104,7 +105,7 @@ check("a auditoria que só sabia o PR vai para a issue que ele fecha", near(rows
 usage = st.usage(A, B, cfg.prices, cfg.tz)["totals"]["cost"]
 want = sum(usage[k] or 0 for k in ("real_usd", "listed_usd", "estimated_usd"))
 rest = sum(float(x) for x in re.findall(r'data-sem-issue="([^"]*)"', html))
-check("nenhuma chamada conta duas vezes: linhas, sem issue e página Uso fecham", near(total, want) and near(sum(rows.values()) + rest, want) and near(rest, 1.0))
+check("nenhuma chamada conta duas vezes: linhas, sem issue e página Uso fecham", near(total, want) and near(sum(rows.values()) + rest, want) and near(rest, 1.1))
 check("o título do GitHub sai escapado", "Busca &lt;b&gt;nova&lt;/b&gt;" in html and "<b>nova" not in html)
 check("só repositório bem formado vira link", 'href="https://github.com/exemplo/loja/issues/12"' in html and "javascript:" not in html)
 check("sem estilo na tag", " style=" not in html[html.index('class="pagina"'):])
@@ -124,6 +125,22 @@ check("média por issue fechada", "Média por issue fechada" in html and "5 fech
 for bad in ("visao=x", "estado=x", "epico=x", "epico=a%23b"):
     check(f"valor fora da lista ({bad}): 400", page("&" + bad)[0] == 400)
 check("épico que não existe: página vazia, sem erro", page("&epico=loja%23999")[0] == 200)
+
+check("épico no masculino, e o sem retrato diz por que falta o título", "Épico loja #10 · aberto" in html and "o oute-kit não lê este repositório" in html)
+check("sem issue: cada conversa diz que trabalho foi", all(x in html for x in ("Conversa avulsa", "Auditoria do PR 9, sem issue ligada", "Condução de rodada")) and html.count("data-solta=") == 3)
+check("fora de épico: diz que não têm issue mãe e quantas não têm dado", "1 issue com gasto: 0 sem issue mãe no GitHub, 1 de repositório que o oute-kit não lê" in html)
+
+# auditorias: antes da primeira registrada não é "nenhuma"
+old = StudioDB(tmp, "b")
+for k, (day, issue, phase) in enumerate((("2026-10-20", "1", None), ("2026-11-03", "2", None), ("2026-11-03", "3", "qa"), ("2026-11-04", "4", None))):
+    old.span(ts(day + "T15:00:00"), 1, model="claude-opus-5-5", conv=f"c{k}", task=f"c{k}", repo="loja", sub="claude", input=10, output=10, cost_usd=1.0,
+             res={"oute.task.issue": issue, "oute.task.slug": f"{issue}-x", **({"oute.phase": phase} if phase else {})})
+so = old.flush()
+so.classify_issues(force=True)
+h = get(create_app(so, TOKEN, config=cfg), "/issues", "from=2026-10-15T00%3A00%3A00Z&to=2026-11-08T00%3A00%3A00Z&full=1")[1]
+check("issue de antes da primeira auditoria registrada: sem registro, com a data", re.search(r'aria-label="sem registro: US\$ 1,00', h) is not None and "registrada é de 03/11/2026" in h
+      and 'data-sem-registro="1"' in h and re.search(r'aria-label="nenhuma: US\$ 1,00', h) is not None)
+check("filtro de auditorias não quebra com o que não tem registro", get(create_app(so, TOKEN, config=cfg), "/issues", "from=2026-10-15T00%3A00%3A00Z&to=2026-11-08T00%3A00%3A00Z&voltas=1")[0] == 200)
 
 node = lambda parent=None: {"github": "exemplo/loja", "number": 1, "title": None, "state": None, "labels": [], "parent": parent}
 _, up, _ = retratos.tree({f"loja#{i}": node(("exemplo/loja", i % 3 + 1)) for i in (1, 2, 3)} | {"loja#4": node(("exemplo/loja", 4)), "loja#5": node(("exemplo/loja", 1))})

@@ -130,6 +130,15 @@ check("épico no masculino, e o sem retrato diz por que falta o título", "Épic
 check("sem issue: cada conversa diz que trabalho foi", all(x in html for x in ("Conversa avulsa", "Auditoria do PR 9, sem issue ligada", "Condução de rodada")) and html.count("data-solta=") == 3)
 check("fora de épico: diz que não têm issue mãe e quantas não têm dado", "1 issue com gasto: 0 sem issue mãe no GitHub, 1 de repositório que o oute-kit não lê" in html)
 
+# busca sem gasto no período
+h = page("&visao=lista&busca=30")[1]
+check("busca de issue sem gasto: título, estado e link, sem quadros vazios", re.findall(r'data-achada="([^"]*)"', h) == ["loja#30"] and "Repositório torto" in h
+      and 'href="https://github.com/exemplo/loja/issues/30"' in h and "não gastou nada" in h and "data-grafico" not in h)
+h = page("&busca=30")[1]
+check("a mesma busca na visão por épico", re.findall(r'data-achada="([^"]*)"', h) == ["loja#30"] and "data-grafico" not in h)
+h = page("&busca=424242")[1]
+check("busca que não acha nada: uma frase só", h.count("Nenhuma issue com estes filtros") == 1 and "data-achada" not in h)
+
 # auditorias: antes da primeira registrada não é "nenhuma"
 old = StudioDB(tmp, "b")
 for k, (day, issue, phase) in enumerate((("2026-10-20", "1", None), ("2026-11-03", "2", None), ("2026-11-03", "3", "qa"), ("2026-11-04", "4", None))):

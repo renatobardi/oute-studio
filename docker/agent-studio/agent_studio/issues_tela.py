@@ -33,6 +33,7 @@ BANDS = ((0, 0, "nenhuma"), (1, 1, "1"), (2, 3, "2 e 3"), (4, 6, "4 a 6"), (7, N
 PARAMS = ("etapa", "modelo", "estado", "origem", "voltas", "busca", "epico")
 STATES = ("aberta", "fechada")
 VIEW_MODES = ("epico", "lista")
+FOUND = 10              # quantas issues sem gasto a busca mostra
 NO_EPIC = "nenhum"      # `epico=nenhum`: só as issues que não estão em épico
 _EPIC = re.compile(r"[A-Za-z0-9_.-]{1,100}#[1-9][0-9]{0,8}\Z")
 
@@ -307,7 +308,11 @@ def build(data, f, repo=""):
     closed = [r["usd"] for r in rows if r["state"] == "fechada"]
     epics = _epics(rows, f, repo, nodes, up, down) if mode == "epico" else []
     under = _below(f["epico"], down)[1:] if inside is not None and f["epico"] in nodes else []
-    return {"rows": rows, "models": models, "by_issue": by_issue, "any": bool(fine), "stages": spent, "issues_usd": issues_usd, "total": total,
+    empty = not rows and not rest and not idle
+    # busca sem gasto no período: a issue pode existir no GitHub e só não ter gastado
+    found = [_blank(k, n) for k, n in sorted(data["issues"].items()) if _matches(_blank(k, n), f["busca"]) and (not repo or issues_mod.split_id(k)[0] == repo)
+             and (not f["estado"] or n["state"] == f["estado"])] if empty and f["busca"] and not epics else []
+    return {"empty": empty, "found": found[:FOUND], "found_n": len(found), "rows": rows, "models": models, "by_issue": by_issue, "any": bool(fine), "stages": spent, "issues_usd": issues_usd, "total": total,
             "rest": {"usd": rest_usd, "calls": sum(x["calls"] for x in rest), "idle_usd": idle_usd, "loose": _loose(rest, data["about"])},
             "mean": issues_usd / len(rows) if rows else None, "review_share": (spent["corrigir"] + spent["auditar"]) / issues_usd if issues_usd else None,
             "rest_share": rest_usd / total if total and not by_issue else None, "deduced": sum(r["source"] == issues_mod.DEDUCED for r in rows),

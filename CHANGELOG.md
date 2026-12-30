@@ -11,6 +11,8 @@ Ajustes da página Issues, depois de vista com os dados reais.
 - **Sem issue:** cada conversa diz que trabalho foi (condução de rodada, auditoria de um PR, sessão ou conversa avulsa), o repositório, a fase, a máquina e quando começou.
 - **Fora de épico** diz quantas issues não têm issue mãe no GitHub e quantas são de repositório que o oute-kit não lê. O épico sem título diz o motivo.
 - A barra dos épicos usa a escala dos épicos, e o épico fica no masculino: "aberto" e "fechado". Épico sem gasto e com tudo fechado não aparece mais.
+- **Busca sem gasto:** a página diz isso uma vez só, em vez de repetir em cada quadro. Se a issue existe no GitHub, mostra o título, o estado e o link.
+- Em todas as páginas, o bloco que sobe porque o de cima ficou vazio carrega sozinho, sem precisar rolar.
 - Em todas as páginas, "vistos" passa a dizer do que se trata: "Alertas vistos" e "Decisões vistas".
 
 **No servidor:** ainda não instalada.

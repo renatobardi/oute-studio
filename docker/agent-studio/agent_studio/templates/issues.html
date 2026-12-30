@@ -97,30 +97,38 @@
 {% endcall %}
 <div class="graficos" id="graficos-issues">
 {% call fragment("gasto-dia") %}
-<section class="cartao bloco grafico" data-grafico="issues-dia" data-usd="{{ d.total }}">
+{% if not d.empty %}<section class="cartao bloco grafico" data-grafico="issues-dia" data-usd="{{ d.total }}">
   <div class="grafico-topo"><h2>Gasto por dia</h2><span class="nota">{{ d.total|usd2 }}</span></div>
   {% if d.days.points and d.days.max %}{{ por_dia(d.days, labels) }}{{ legenda(([f.etapa] if f.etapa else stages|list) + (["resto"] if d.rest.usd or d.rest.idle_usd else []), labels) }}{% if d.rest.idle_usd %}<p class="nota">A mensalidade dos dias sem uso ({{ d.rest.idle_usd|usd2 }}) entra em "Sem issue".</p>{% endif %}
   {% else %}<p class="nota">{{ vazio() }}</p>{% endif %}
-</section>
+</section>{% endif %}
 {% endcall %}
 {% call fragment("por-voltas") %}
-<section class="cartao bloco grafico" data-grafico="issues-voltas">
+{% if not d.empty %}<section class="cartao bloco grafico" data-grafico="issues-voltas">
   <div class="grafico-topo"><h2>Gasto médio pelo número de auditorias</h2></div>
   {% for r in d.bands %}{% call linha(r, r.label, labels) %}{{ r.issues|num }} {{ "issue" if r.issues == 1 else "issues" }}{% endcall %}{% else %}<p class="nota">{{ vazio() }}</p>{% endfor %}
   {% if d.bands %}{{ legenda([f.etapa] if f.etapa else stages, labels) }}{% endif %}
   {% if d.unrecorded %}<p class="nota" data-sem-registro="{{ d.unrecorded }}">{% if d.since %}A primeira auditoria registrada é de {{ data_curta(d.since|string) }}. Issue que só gastou antes disso fica em "sem registro": pode ter tido revisão, e o gasto dela está em Escrever.{% else %}Nenhuma auditoria foi registrada até hoje.{% endif %}</p>{% endif %}
-</section>
+</section>{% endif %}
 {% endcall %}
 {% call fragment("mais-caras") %}
-<section class="cartao bloco grafico largo" data-grafico="issues-caras">
+{% if not d.empty %}<section class="cartao bloco grafico largo" data-grafico="issues-caras">
   <div class="grafico-topo"><h2>Issues que mais gastaram</h2><span class="nota">{% if d.rows|length > d.top|length %}{{ d.top|length }} de {{ d.rows|length|num }}{% endif %}</span></div>
   {% for r in d.top %}{% call linha(r, "#" ~ r.number ~ " " ~ (r.title or r.repo or ""), labels) %}{{ r.repo or "sem repositório" }}{% endcall %}{% else %}<p class="nota">{{ vazio() }}</p>{% endfor %}
   {% if d.top %}{{ legenda([f.etapa] if f.etapa else stages, labels) }}{% endif %}
-</section>
+</section>{% endif %}
 {% endcall %}
 </div>
 {% call fragment("tabela") %}
-{% if d.mode == "epico" %}
+{% if d.empty and not d.epics %}
+<div class="cartao epicos" data-total-usd="0" data-nada>
+  {% if d.found %}
+  <p class="nota">{{ "Esta issue existe, mas não gastou nada" if d.found_n == 1 else "Estas issues existem, mas não gastaram nada" }} neste período com estes filtros. Tente um período maior ou <a href="{{ clear_url }}">limpe os filtros</a>.</p>
+  <ul class="achadas">{% for r in d.found %}<li data-achada="{{ r.issue }}"><strong class="issue-nome">{{ r.title or nome_issue(r) }}</strong><span class="sub">{{ github(r) }} · {{ r.state }}</span></li>{% endfor %}</ul>
+  {% if d.found_n > d.found|length %}<p class="nota">Mostrando {{ d.found|length }} de {{ d.found_n|num }}.</p>{% endif %}
+  {% else %}<p class="nota">{{ vazio() }}</p>{% endif %}
+</div>
+{% elif d.mode == "epico" %}
 <nav class="ordenar" aria-label="Ordenar os épicos">Ordenar por:{% for k, nome in (("total", "total"), ("auditorias", "auditorias"), ("auditar", "gasto em auditar"), ("ultimo", "último gasto"), ("issue", "número")) %} <a href="{{ t.sort_link(k) }}"{% if t.state.order == k %} aria-current="true"{% endif %}>{{ nome }}{% if t.state.order == k %}{{ icon("chevron-up" if t.state.direction == "asc" else "chevron-down", 12) }}{% endif %}</a>{% endfor %}</nav>
 <div class="cartao epicos" data-total-usd="{{ d.issues_usd }}">
   {% set topo = d.epics|map(attribute="usd")|max if d.epics else 0 %}
@@ -154,7 +162,7 @@
 </div>
 {% if d.rows %}{{ rodape(t) }}{% endif %}
 {% endif %}
-<p class="nota">{% if d.github %}Título, estado e épico vêm do GitHub pelo oute-kit. "Dividido" é o PR que fecha várias issues: o gasto dele se reparte por igual entre elas.{% else %}O nome é o da sessão que escreveu a issue: o título e o estado do GitHub ainda não chegam ao studio.{% endif %} A correção feita na mesma sessão que escreveu conta em Escrever.{% if d.deduced %} Número deduzido é o que saiu do nome da sessão ou do PR, sem o oute-kit informar a issue.{% endif %}</p>
+{% if not d.empty %}<p class="nota">{% if d.github %}Título, estado e épico vêm do GitHub pelo oute-kit. "Dividido" é o PR que fecha várias issues: o gasto dele se reparte por igual entre elas.{% else %}O nome é o da sessão que escreveu a issue: o título e o estado do GitHub ainda não chegam ao studio.{% endif %} A correção feita na mesma sessão que escreveu conta em Escrever.{% if d.deduced %} Número deduzido é o que saiu do nome da sessão ou do PR, sem o oute-kit informar a issue.{% endif %}</p>{% endif %}
 {% endcall %}
 {% call fragment("sem-issue") %}
 {% if not d.by_issue and (d.rest.usd or d.rest.idle_usd) %}

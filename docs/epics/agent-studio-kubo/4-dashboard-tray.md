@@ -21,7 +21,7 @@ Criar a rota `/` **Dashboard** com KPIs, insights por regra e 6 gráficos monocr
 - [ ] Teste de tela novo (`tests/agent-studio-dashboard.test.sh`) cobrindo `data-*` dos KPIs, insights e totais.
 - [ ] Tray com símbolos mono e âmbar só no Gate; `tests/agent-studio-tray.test.sh` verde.
 - [ ] Screenshots desktop + mobile no PR.
-- [ ] (ship) Em `agent-studio.oute.pro`, o Dashboard carrega em < 2 s com a janela de 7 d.
+- [ ] (ship) Em `agent-studio.example`, o Dashboard carrega em < 2 s com a janela de 7 d.
 
 ## Fora de escopo
 - Dashboards customizáveis; múltiplas séries coloridas; alertas configuráveis.

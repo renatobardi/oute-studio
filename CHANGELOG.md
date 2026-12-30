@@ -2,6 +2,16 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
+## 1.2.1 (29/12/2026)
+
+O repositório ficou público, então nome de pessoa e endereço interno saem do código.
+
+- O menu mostra o endereço que o navegador pediu, e não um fixo. O nome do Bardi e o selo com o nome do servidor saem da tela.
+- Os documentos usam um endereço de exemplo.
+- Um teste recusa nome, e-mail, endereço interno ou IP privado em qualquer arquivo.
+
+**No servidor:** ainda não instalada.
+
 ## 1.2.0 (29/12/2026)
 
 O studio passa a saber de qual issue é cada conversa, também no histórico. É a base da página Issues, que vem na próxima versão.

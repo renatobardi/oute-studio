@@ -48,10 +48,10 @@ Base: mapa #135 e as decisões #136 (pipeline sem perda), #137 (medir o collecto
 - **Telemetria própria:** logs e métricas do agent-studio pelo SDK OTel ao collector local, com a origem de sempre (ADR-04) e `service.name` próprio, sem laço (o que ele manda e volta a ele não gera telemetria nova por registro).
 
 ### 5. Topologia (#141)
-- **Nome: agent-studio** (`agent-studio.oute.pro`). O `studio.oute.pro` é outro app, fora do oute-agent.
+- **Nome: agent-studio** (`agent-studio.example`). O `studio.example` é outro app, fora do oute-agent.
 - Roda **só no oute-server**, instância central que recebe de todos os hosts. Serviços `agent-studio` e `surrealdb` no **compose do oute-agent**, ligados só no servidor (profile do compose, ativado pelo `oute up`); no Mac não sobem.
 - `mem_limit`: ~2 GB (agent-studio) e ~1 GB (SurrealDB; sem ele o cache do RocksDB mede pela RAM do host). SurrealDB **fixado por digest**, RocksDB em volume nomeado, **sem porta publicada**, autenticação ligada. DuckDB em volume nomeado. Com `OUTE_AGENT_STUDIO_DIR` (DuckDB) e `OUTE_SURREALDB_DIR` (RocksDB) no `.env`, os dados ficam numa pasta do host, que o `oute up` confere (existe, é do usuário do container); sem a variável, o volume nomeado continua (#570).
-- **Como os hosts chegam (padrão do vault):** o agent-studio publica **só em `127.0.0.1`**, nunca `0.0.0.0`. O nginx do oute-server tem o vhost `agent-studio.oute.pro` **só na tailnet** (TLS), com proxy para ele (mudança do repo `lab`). O collector do Mac manda OTLP a esse endereço com token; o do oute-server fala direto pela rede docker `oute`. O mesmo endereço serve a API do tray e a tela.
+- **Como os hosts chegam (padrão do vault):** o agent-studio publica **só em `127.0.0.1`**, nunca `0.0.0.0`. O nginx do oute-server tem o vhost `agent-studio.example` **só na tailnet** (TLS), com proxy para ele (mudança do repo `lab`). O collector do Mac manda OTLP a esse endereço com token; o do oute-server fala direto pela rede docker `oute`. O mesmo endereço serve a API do tray e a tela.
 - **Host offline por dias:** coberto pela fila de 1 GB por destino (alerta aos 50%); o backlog chega com a hora original. O tray mostra "último dado há X" por host.
 - Descartado: túnel SSH (cai e precisa de alguém mantendo de pé no Mac).
 
@@ -221,7 +221,7 @@ Decisão do Bardi na issue #815 (2026-10-12), opção 1 de três propostas (snap
 - **Adendo: spans internos do Codex ficam fora do agent-studio (#792, decisão do Bardi de 2026-10-11).** O `traces/studio` ganha o `filter/codex_noise`, que descarta, só com `oute.agent` = `codex`, os spans `receiving`, `handle_responses`, `append_items`, `persist_rollout_items`, `realtime_conversation.running_state`, `fs.get_metadata`, `auth` e `fs.read_file`. Medido no DuckDB do oute-server nos 7 dias até 2026-10-11: 1.127.926 dos 1.239.040 spans do Codex (91%; 85% de todos os spans), para 61 chamadas ao modelo, nenhum com status de erro, e nenhuma tela ou consulta os lê. O bucket não muda (tudo, ADR-04) e o `oute studio replay` os traz de volta. Custo aceito: o `handle_output_item_done` fica sem o pai (`handle_responses`) na árvore. Lista por nome, não allowlist: span novo do Codex entra no agent-studio até alguém o pôr na lista. O que já está gravado fica.
 
 ### Collector → agent-studio nos outros hosts (#190)
-- Mesmo `agent-studio.yaml`, com o destino em `AGENT_STUDIO_URL`, escolhido pelo `oute up`: no host com `OUTE_AGENT_STUDIO=1`, `http://agent-studio:8430` (rede `oute`); nos outros (Mac), `https://agent-studio.oute.pro`, o vhost só na tailnet (lab#244), com a mesma credencial de ingestão. `OUTE_AGENT_STUDIO_URL` no `.env` troca o vhost.
+- Mesmo `agent-studio.yaml`, com o destino em `AGENT_STUDIO_URL`, escolhido pelo `oute up`: no host com `OUTE_AGENT_STUDIO=1`, `http://agent-studio:8430` (rede `oute`); nos outros (Mac), `https://agent-studio.example`, o vhost só na tailnet (lab#244), com a mesma credencial de ingestão. `OUTE_AGENT_STUDIO_URL` no `.env` troca o vhost.
 - Sem `AGENT_STUDIO_INGEST_TOKEN` no `services.env` (§6), o pipeline não liga (`none`, a fila não enche de 401) e o `oute up` avisa. Mesma fila em disco, retry e lote: sem tailnet, o dado espera na fila e chega com a hora do fato quando a rede volta.
 
 ### Consulta agregada de uso: `GET /v1/usage` (#203)

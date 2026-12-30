@@ -4,7 +4,7 @@ Restilizar a tela do **agent-studio** (`docker/agent-studio`, Jinja + HTMX + um 
 
 Para quem: o Bardi, único usuário, no Mac (desktop) e no celular (tailnet).
 
-Como saber que deu certo: todas as telas abertas em `agent-studio.oute.pro` batem com o protótipo v1.0 (desktop e mobile), `tests/agent-studio-web.test.sh` continua verde, e o Dashboard responde com os números da janela.
+Como saber que deu certo: todas as telas abertas em `agent-studio.example` batem com o protótipo v1.0 (desktop e mobile), `tests/agent-studio-web.test.sh` continua verde, e o Dashboard responde com os números da janela.
 
 **Protótipo v1.0 (canvas Design, navegável no Play):** https://claude.ai/code/artifact/3ff35e10-cb3c-4e7d-8c9a-57127fcd7e74
 Página "v1.0 · Protótipo navegável": `App` (desktop) e `App mobile` com Play; abaixo, cada tela solta. Página "v0": rascunhos.
@@ -99,7 +99,7 @@ Mobile (≤ 640px): sidebar vira menu em sheet; header 56px com voltar nos detal
 - [ ] Dashboard em `/` com os 5 KPIs, insights com link, os 6 gráficos e troca 24 h / 7 d; números batem com Uso na mesma janela.
 - [ ] Nenhuma chamada a LLM ou à internet na tela; insights são regras.
 - [ ] Screenshot desktop + mobile de cada tela anexado no PR.
-- [ ] (ship) Em `agent-studio.oute.pro`, no Mac e no celular pela tailnet, todas as telas carregam com a Inter e o dark segue o sistema.
+- [ ] (ship) Em `agent-studio.example`, no Mac e no celular pela tailnet, todas as telas carregam com a Inter e o dark segue o sistema.
 
 ## Fora de escopo
 

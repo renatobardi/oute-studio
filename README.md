@@ -1,6 +1,6 @@
 # oute-studio
 
-O agent-studio: recebe a telemetria dos agentes e das máquinas da Oute, guarda tudo e mostra o que acontece agora e o que já aconteceu. Fica no servidor, em `agent-studio.oute.pro`, só na rede privada.
+O agent-studio: recebe a telemetria dos agentes e das máquinas da Oute, guarda tudo e mostra o que acontece agora e o que já aconteceu. Fica no servidor, em `agent-studio.example`, só na rede privada.
 
 Saiu do [oute-agent](https://github.com/renatobardi/oute-agent) em 29/12/2026, com o histórico. Por isso os números `#123` no código e nos documentos antigos são issues do oute-agent.
 

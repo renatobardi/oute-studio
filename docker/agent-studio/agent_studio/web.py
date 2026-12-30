@@ -298,7 +298,8 @@ def mount(app, store, auth, config, tel, window, surreal=None):
         found = []
         ctx.update(fragment=loading_mod.render_fragment(target, found), loading_target=target,
                    loading_slot=lambda n, shape, anchor="": slot(request, n, shape, anchor))
-        html = env.get_template(name).render(**ctx, alerts_shown=shown, alerts=alerts_new, alerts_old=alerts_old,
+        # o repositório é público: nome de pessoa e endereço não ficam no código. O endereço é o que o navegador pediu
+        html = env.get_template(name).render(**ctx, endereco=request.url.hostname or "", alerts_shown=shown, alerts=alerts_new, alerts_old=alerts_old,
                                              decisions=decisions_new, decisions_old=decisions_old,
                                              alerts_seen=alerts_seen, decisions_seen=decisions_seen,
                                              authed=shown or bool(auth.reader(request)))

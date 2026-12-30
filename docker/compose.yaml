@@ -58,7 +58,7 @@ services:
       # 5 min (#570): as métricas do próprio agent-studio eram 10% das linhas de métricas do banco
       OTEL_METRIC_EXPORT_INTERVAL: "300000"
     ports:
-      # só loopback, nunca 0.0.0.0: o Mac chega pelo vhost agent-studio.oute.pro na tailnet (nginx, repo lab)
+      # só loopback, nunca 0.0.0.0: o Mac chega pelo vhost agent-studio.example na tailnet (nginx, repo lab)
       - "127.0.0.1:${OUTE_AGENT_STUDIO_PORT:-8430}:8430"
     mem_limit: ${OUTE_AGENT_STUDIO_MEM:-6g}
     # 2 cores: se a gravação travar de novo, ele não ocupa os 4 (usou 230% de CPU em 2026-10-05; #570)

@@ -58,8 +58,8 @@
       {% endfor %}
     </div>
     <div class="barra-rodape">
-      <span class="avatar" aria-hidden="true">R</span>
-      <span class="usuario"><strong>Renato Bardi</strong><span>agent-studio.oute.pro</span></span>
+      <span class="avatar" aria-hidden="true">A</span>
+      <span class="usuario"><strong>Agent Studio</strong><span>{{ endereco }}</span></span>
       <form method="post" action="/logout"><button type="submit" class="botao icone-botao" title="Sair"><span class="so-leitor">Sair</span>{{ icon("log-out") }}</button></form>
     </div>
   </aside>
@@ -82,7 +82,6 @@
         {% endfor %}
       </nav>
       <div class="cabecalho-acoes so-desktop">
-        <span class="selo">{{ icon("server", 12) }}oute-server</span>
         <form method="post" action="/logout"><button type="submit" class="botao">{{ icon("log-out") }}Sair</button></form>
       </div>
     </header>

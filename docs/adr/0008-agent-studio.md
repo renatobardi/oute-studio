@@ -300,7 +300,7 @@ Critérios aprovados pelo Bardi: [gate do épico #522](https://github.com/renato
 Desenho e medida anterior: [comentário da #536](https://github.com/renatobardi/oute-agent/issues/536#issuecomment-5987904321).
 
 - **Casco imediato:** toda tela responde com menu, cabeçalho, título e espaços, sem consultar DuckDB ou SurrealDB. A validação dos parâmetros continua antes das leituras. Login e marcação já são formulários sem consulta.
-- **Pedido por bloco:** cada faixa, grupo de indicadores, gráfico e tabela tem sua rota de trecho. O htmx local pede o bloco quando seu espaço aparece (`revealed`), uma vez; sem polling. Alertas e decisões permanecem sob o cabeçalho, fora do `#conteudo`. O filtro que troca `#conteudo` recebe outro casco e novos espaços.
+- **Pedido por bloco:** cada faixa, grupo de indicadores, gráfico e tabela tem sua rota de trecho. O htmx local pede o bloco quando seu espaço aparece (`intersect once`: vale também quando o bloco sobe porque o de cima ficou vazio), uma vez; sem polling. Alertas e decisões permanecem sob o cabeçalho, fora do `#conteudo`. O filtro que troca `#conteudo` recebe outro casco e novos espaços.
 - **Leitura ao clicar:** abrir o conteúdo de um span ou pedir mais logs também mostra shimmer. Os erros desses trechos preservam a célula ou a linha da tabela.
 - **Formas e acessibilidade:** o CSS local dá formas de faixa, indicadores, gráfico e tabela ao shimmer. `prefers-reduced-motion: reduce` desliga a animação. O espaço tem `aria-busy` e texto para o leitor de tela.
 - **Falha local:** erro de consulta, trecho inexistente e falha de rede aparecem no espaço do bloco. Os outros pedidos continuam. Há retentativa; abertura vencida recomeça sozinha (#591). Causa interna só no log.

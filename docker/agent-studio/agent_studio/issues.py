@@ -247,7 +247,36 @@ def fine(con, from_ns, to_ns, prices, tz, repo=None, paid=False):
             continue   # só log de erro: não é gasto
         out.append({**dict(zip(("issue", "source", "stage", "model", "day", "conversation", "pr", "repo"), k)), "calls": a["calls"], "unpriced": a["unpriced_calls"],
                     "estimated": a["estimated_usd"] is not None, "usd": sum(a[c] or 0 for c in ("real_usd", "listed_usd", "estimated_usd"))})
-    return {"fine": out, "known": catalog(con), **retratos.read(con)}
+    return {"fine": out, "known": catalog(con), "audited_since": audited_since(con, tz), "about": about(con, out, from_ns, to_ns), **retratos.read(con)}
+
+
+def audited_since(con, tz):
+    """O dia da primeira auditoria registrada no banco, ou `None`. Antes dele, "nenhuma auditoria" é falta de registro."""
+    from .usage import local_expr
+    row = con.execute(f"SELECT CAST({local_expr(tz)} AS DATE) FROM spans WHERE time_unix_nano = (SELECT min(s.time_unix_nano) FROM spans s JOIN "
+                      f"(SELECT DISTINCT conversation, task FROM {_CURRENT} WHERE stage = 'auditar') a ON a.conversation = COALESCE(s.session_id, '') "
+                      "AND a.task = COALESCE(s.oute_task_id, '')) LIMIT 1").fetchone()
+    return row[0] if row else None
+
+
+ABOUT = 40   # de quantas conversas sem issue se busca o que eram: sobra para a lista da página com qualquer filtro
+
+
+def about(con, fine_, from_ns, to_ns):
+    """`{conversa: {repo, slug, phase, host, first}}` das conversas sem issue que mais gastaram: nome da sessão e fase, nunca texto da conversa."""
+    usd = {}
+    for f in fine_:
+        if f["issue"] is None and f["conversation"]:
+            usd[f["conversation"]] = usd.get(f["conversation"], 0) + f["usd"]
+    top = sorted(usd, key=lambda c: (-usd[c], c))[:ABOUT]
+    if not top:
+        return {}
+    slug = "json_extract_string(s.resource_attributes, '$.\"oute.task.slug\"')"
+    return {r[0]: dict(zip(("repo", "slug", "phase", "host", "first"), r[1:])) for r in _rows(
+        con, f"SELECT s.session_id, arg_min(s.oute_repo, s.time_unix_nano), arg_min({slug}, s.time_unix_nano), any_value(p.phase), "
+             "arg_min(s.host_name, s.time_unix_nano), min(s.time_unix_nano) FROM (SELECT session_id, oute_repo, host_name, resource_attributes, time_unix_nano "
+             f"FROM spans WHERE time_unix_nano >= ? AND time_unix_nano < ? AND {MODEL_CALL_SQL} AND list_contains(?::VARCHAR[], session_id)) s "
+             "LEFT JOIN conversation_phase p ON p.conversation = s.session_id GROUP BY s.session_id", [from_ns, to_ns, *MODEL_CALL_PARAMS, top])}
 
 
 def _by(usage, fine, keys):

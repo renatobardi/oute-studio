@@ -617,8 +617,9 @@ th[aria-sort="ascending"] a.ordem, th[aria-sort="descending"] a.ordem { color: v
 /* o fio da cor do cartão separa as fatias vizinhas */
 .coluna rect[class^="e-"], .issue-barra rect { stroke: var(--card); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .barra-linha.issue-barra { grid-template-columns: minmax(0, 220px) minmax(0, 1fr) 92px; }
-.coluna-graficos { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.graficos > .largo { grid-column: 1 / -1; }
 .issue-barra .rotulo { font-size: 13px; }
+.largo > .barra-linha.issue-barra { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) 92px; }
 .eixo-x.centro span { text-align: center; overflow: visible; }
 .visoes a { min-width: 0; white-space: nowrap; }
 .issue-nome { font-weight: 500; }
@@ -639,6 +640,10 @@ th[aria-sort="ascending"] a.ordem, th[aria-sort="descending"] a.ordem { color: v
 .epico-corpo { padding: 0 0 12px 20px; }
 .epico-corpo > .nota a, .epico-topo .nota a, table.issues .sub a { text-decoration: underline; text-underline-offset: 2px; }
 .epico-corpo > .nota { margin: 0; padding: 0 20px 8px; font-size: 13px; }
+.achadas { margin: 0; padding: 0 20px 16px; list-style: none; }
+.achadas li { display: flex; flex-direction: column; padding: 8px 0; border-top: 1px solid var(--border); }
+.achadas .sub { font-size: 12px; color: var(--muted-foreground); }
+.achadas a, .epicos > .nota a { text-decoration: underline; text-underline-offset: 2px; }
 .epicos > .nota { padding: 16px 20px; margin: 0; }
 .epico rect { stroke: var(--card); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 table.issues tfoot td { border-top: 1px solid var(--border); border-bottom: 0; background: color-mix(in oklab, var(--muted) 50%, transparent); }

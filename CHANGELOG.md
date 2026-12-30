@@ -2,6 +2,20 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
+## 1.8.0 (30/12/2026)
+
+O Pulso abre em **grafo**: um mapa ao vivo de quem trabalha, em qual issue, e do que está esperando por você.
+
+- Cada issue tem a própria faixa, da esquerda para a direita: issue, execução, PR e auditoria. A forma diz o tipo e a cor diz o estado.
+- Arrastar move, Ctrl ou Cmd com a roda dá zoom, e no celular são dois dedos. De longe, cada repositório vira uma caixa com um ponto por nó.
+- **Maior trava**, no alto, mostra o pedido ou o erro que segura mais trabalho. O clique acende o caminho.
+- O clique num nó abre o painel, com o que está ligado a ele. Dá para acender só os vizinhos, o que veio antes, o que vem depois ou a trava.
+- Busca e filtros por tipo e estado apagam o resto, sem mudar ninguém de lugar.
+- A lista continua a um clique, e a sessão escolhida se mantém na troca.
+- Título e bloqueios entre issues ainda não aparecem: dependem do oute-kit.
+
+**No servidor:** ainda não instalada.
+
 ## 1.7.0 (30/12/2026)
 
 O canal ao vivo passa a levar o **grafo** do Pulso: quem executa o quê, de onde veio e o que espera por você. É a base da vista em grafo, que vem na próxima versão: nesta, nenhuma tela muda.

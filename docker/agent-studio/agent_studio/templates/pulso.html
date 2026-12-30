@@ -2,9 +2,9 @@
 {% set nav = "pulso" %}
 {% set crumbs = [("Pulso", none)] %}
 {# O que cada sessão faz agora (oute-studio#4). A lista vem pronta do servidor; o /static/pulso.js a refaz com o canal
-   `/pulso/eventos`. Todo texto que muda entra pelo script com `textContent`. #}
+   `/pulso/eventos`, e o /static/pulso_grafo.js desenha a vista em grafo (#18), que abre por padrão. Sem script fica a lista. Todo texto que muda entra pelo script com `textContent`. #}
 {% block title %}Pulso · Agent Studio{% endblock %}
-{% block head %}<script src="/static/pulso.js" defer></script>{% endblock %}
+{% block head %}<script src="/static/pulso_grafo.js" defer></script><script src="/static/pulso.js" defer></script>{% endblock %}
 {% set ESTADOS = {"ferramenta": "Usando ferramenta", "esperando": "Esperando você", "erro": "Deu erro", "pensando": "Pensando", "quieta": "Quieta"} %}
 {% macro numero(id, rotulo, unidade) %}<div class="tile"><span class="tile-rotulo">{{ rotulo }}</span><strong class="tile-valor" id="{{ id }}">—</strong><span class="fino">{{ unidade }}</span></div>{% endmacro %}
 {% block main %}
@@ -14,6 +14,10 @@
     <div class="pulso-maquinas" id="pulso-maquinas" role="group" aria-label="Máquina" hidden></div>
     <p class="nota" id="pulso-maquina-nota" hidden></p>
   </div>
+  <div class="pulso-vistas" id="pulso-vistas" hidden>
+    <div class="grafo-seg" role="group" aria-label="Vista"><button type="button" data-vista="grafo" aria-pressed="true">Grafo</button><button type="button" data-vista="lista" aria-pressed="false">Lista</button></div>
+    <button type="button" class="botao grafo-trava" id="grafo-trava" aria-pressed="false" hidden></button>
+  </div>
   <div class="tiles pulso-numeros" id="pulso-numeros" hidden>
     {{ numero("n-entrada", "Tokens de entrada", "por segundo") }}
     {{ numero("n-saida", "Tokens de saída", "por segundo") }}
@@ -22,7 +26,20 @@
     {{ numero("n-bpm", "Viagens por minuto", "respostas e ferramentas") }}
   </div>
   <div class="pulso-corpo">
-    <section class="cartao pulso-lista" aria-labelledby="pulso-titulo">
+    <section class="grafo" id="pulso-grafo" aria-label="Grafo dos agentes" hidden>
+      <div class="grafo-filtros">
+        <div class="grafo-seg" role="group" aria-label="Tipos à vista">{% for t, nome in (("agent", "Agentes"), ("issue", "Issues"), ("run", "Execuções"), ("artifact", "Artefatos"), ("gate", "Pedidos")) %}<button type="button" data-tipo="{{ t }}" aria-pressed="true">{{ nome }}</button>{% endfor %}</div>
+        <select id="grafo-estado" aria-label="Estado"><option value="">Todos os estados</option><option value="running">Rodando</option><option value="travado">Esperando ou com erro</option><option value="done">Concluída</option></select>
+        <input type="search" id="grafo-busca" placeholder="Achar issue ou PR" aria-label="Achar issue ou PR" autocomplete="off">
+      </div>
+      <div class="grafo-palco" id="grafo-palco" tabindex="-1">
+        <div class="grafo-mundo" id="grafo-mundo"><div id="grafo-grupos"></div><div id="grafo-nos"></div></div>
+        <p class="grafo-vazio" id="grafo-vazio" hidden>Nenhum agente trabalhando agora.</p>
+        <div class="grafo-controles grafo-fixo"><button type="button" data-zoom="1.35" aria-label="Aproximar">+</button><button type="button" data-zoom="0.74" aria-label="Afastar">−</button><button type="button" data-zoom="0">Ver tudo</button></div>
+        <canvas class="grafo-mapa grafo-fixo" id="grafo-mapa" aria-hidden="true"></canvas>
+      </div>
+    </section>
+    <section class="cartao pulso-lista" id="pulso-lista" aria-labelledby="pulso-titulo">
       <div class="cartao-topo"><h2 id="pulso-titulo">Trabalhando agora</h2></div>
       <p class="nota" id="pulso-vazio"{% if foto.sessoes %} hidden{% endif %}>Nenhum agente trabalhando agora.{% if foto.ultima_sessao %} A última sessão terminou às {{ foto.ultima_sessao|when }} {{ tzl() }}.{% endif %}</p>
       <table class="pulso-tabela" id="pulso-tabela"{% if not foto.sessoes %} hidden{% endif %}>
@@ -41,10 +58,12 @@
     </section>
     <aside class="cartao pulso-painel" id="pulso-painel" aria-labelledby="pulso-painel-titulo" hidden>
       <div class="cartao-topo"><h2 id="pulso-painel-titulo" tabindex="-1">Últimos 5 minutos</h2><button type="button" class="botao" id="pulso-voltar" hidden>Fechar</button></div>
+      <div class="grafo-seg" id="grafo-modos" role="group" aria-label="O que fica aceso" hidden><button type="button" data-modo="viz" aria-pressed="true">Vizinhos</button><button type="button" data-modo="antes" aria-pressed="false">Antes</button><button type="button" data-modo="depois" aria-pressed="false">Depois</button><button type="button" data-modo="trava" aria-pressed="false">Trava</button></div>
       <dl id="pulso-dados"></dl>
       <p class="nota" id="pulso-link" hidden><a href="/conversas">Abrir a conversa</a></p>
+      <h3 id="grafo-ligados-titulo" hidden>Ligações</h3><ul class="grafo-ligados" id="grafo-ligados" hidden></ul>
       <h3 id="pulso-ferramentas-titulo">Ferramentas</h3><ul class="pulso-ferramentas" id="pulso-ferramentas"></ul>
-      <h3>Últimos fatos</h3><ol class="pulso-fatos" id="pulso-fatos"></ol>
+      <h3 id="pulso-fatos-titulo">Últimos fatos</h3><ol class="pulso-fatos" id="pulso-fatos"></ol>
     </aside>
   </div>
 </div>

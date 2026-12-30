@@ -7,6 +7,7 @@
   // ------------------------------------------------ textos (sem DOM: o teste os chama direto)
   const num = n => new Intl.NumberFormat("pt-BR", {maximumFractionDigits: n < 10 ? 1 : 0}).format(n);
   const curto = n => n < 10000 ? num(n) : new Intl.NumberFormat("pt-BR", {notation: "compact", maximumFractionDigits: 1}).format(n);
+  const dolar = n => new Intl.NumberFormat("pt-BR", {style: "currency", currency: "USD"}).format(n);
   const relogio = (ms, fuso) => new Intl.DateTimeFormat("pt-BR", {hour: "2-digit", minute: "2-digit", timeZone: fuso}).format(ms);
   const ha = ms => {
     const s = Math.max(0, Math.round(ms / 1000));
@@ -36,6 +37,7 @@
   const nomeDa = h => nomes[h] || h || "máquina sem nome";
   let sessoes = new Map(), maquinas = new Map(), fatos = [], chegadas = [], ultima = null, desvio = 0, ordem = null;
   let maquina = "", escolhida = "", sujo = true;
+  let vista = "grafo", no = "";   // `no` é o nó escolhido no grafo; numa sessão, é o `run:` dela
   const con = {caiu: null, cheio: false, entrar: false, atraso: null};
   const agora = () => Date.now() + desvio;
   const t = iso => Date.parse(iso);
@@ -50,6 +52,7 @@
     fatos = [...f.acoes.map(a => ({...a, em: t(a.hora)})), ...f.chamadas.map(c => ({...c, em: t(c.fim)}))].sort((a, b) => a.em - b.em);
     ultima = f.ultima_sessao && t(f.ultima_sessao);
     if (maquina && !maquinas.has(maquina)) maquina = "";
+    grafo?.foto(f.grafo || {nodes: [], edges: []});
     if (escolhida && !sessoes.has(escolhida)) escolhe("", false);
     sujo = true;
   }
@@ -57,11 +60,12 @@
   function mudou(f) {
     if (ordem !== null && f.ordem !== ordem + 1) { abre(); return; }  // perdeu um fato: começa de novo, por uma foto
     ordem = f.ordem;
-    if (f.tipo === "sessao") sessoes.set(f.sessao.id, f.sessao);
+    if (f.tipo.startsWith("node.") || f.tipo.startsWith("edge.") || f.tipo === "metric") grafo?.mudou(f);
+    else if (f.tipo === "sessao") sessoes.set(f.sessao.id, f.sessao);
     else if (f.tipo === "maquina") maquinas.set(f.maquina.id, f.maquina);
     else if (f.tipo === "saiu") {
       (f.de === "sessao" ? sessoes : maquinas).delete(f.id);
-      if (f.id === escolhida) escolhe("", false);
+      if (f.de === "sessao" && f.id === escolhida) escolhe("", false);
     } else if (f.tipo === "chamada" || f.tipo === "acao") {
       const x = f.chamada || f.acao;
       x.em = t(x.fim || x.hora);
@@ -202,6 +206,13 @@
     nota.hidden = !nota.textContent;
   }
 
+  function campos(dados) {
+    const dl = $("pulso-dados"), chave = JSON.stringify(dados);
+    if (dl.dataset.chave === chave) return;
+    dl.dataset.chave = chave;
+    dl.replaceChildren(...dados.flatMap(([k, v]) => [cria("dt", "", k), cria("dd", "", v)]));
+  }
+
   function itens(ul, dados, monta, vazia) {
     const chave = JSON.stringify(dados);
     if (ul.dataset.chave === chave) return;
@@ -209,21 +220,44 @@
     ul.replaceChildren(...(dados.length ? dados.map(monta) : [cria("li", "nota", vazia)]));
   }
 
+  /* o painel de um nó que não é sessão: agente, issue, PR, pedido ou subagente */
+  function painelDoNo(d) {
+    for (const id of ["pulso-ferramentas-titulo", "pulso-ferramentas", "pulso-fatos-titulo", "pulso-fatos"]) $(id).hidden = !!d;
+    const ligados = d ? d.ligados : [];
+    $("grafo-ligados").hidden = $("grafo-ligados-titulo").hidden = !d;
+    itens($("grafo-ligados"), ligados, x => {
+      const li = cria("li"), b = cria("button", "grafo-ligado");
+      b.type = "button";
+      b.append(cria("span", "fino", x.como + (x.deduzida ? " (deduzida)" : "")), cria("span", "", x.nome), cria("span", "fino", x.estado));
+      b.addEventListener("click", () => doGrafo(x.id, true));
+      li.append(b);
+      return li;
+    }, "Nenhuma ligação conhecida.");
+  }
+
   function painel() {
+    const g = vista === "grafo" && no ? grafo.detalhe(no) : null;
+    $("grafo-modos").hidden = !g;
+    for (const b of $("grafo-modos").children) b.setAttribute("aria-pressed", String(!!g && b.dataset.modo === grafo.modoDeAgora()));
+    painelDoNo(g && !escolhida ? g : null);
+    if (g && !escolhida) {
+      poe($("pulso-painel-titulo"), g.titulo);
+      $("pulso-voltar").hidden = false;
+      $("pulso-link").hidden = !g.issue;
+      if (g.issue) { const a = $("pulso-link").firstChild; a.href = `/issues?busca=${encodeURIComponent(g.issue.number)}`; poe(a, "Ver o gasto na página Issues"); }
+      campos(g.dados);
+      return;
+    }
     const s = sessoes.get(escolhida), desde = agora() - JANELA;
     const meus = fatos.filter(f => f.em > desde && (s ? f.sessao === s.id : daMaquina(f)));
     poe($("pulso-painel-titulo"), s ? s.nome || "Sessão sem nome" : "Últimos 5 minutos");
     $("pulso-voltar").hidden = $("pulso-link").hidden = !s;
     const dados = s ? [["Contexto", s.contexto === null ? "—" : `${curto(s.contexto)} tokens`],
                        ["Vindo do cache", s.tokens && s.tokens.entrada ? `${Math.floor(100 * s.tokens.cache / s.tokens.entrada)}%` : "—"],
-                       ["Custo estimado", s.custo === null ? "—" : new Intl.NumberFormat("pt-BR", {style: "currency", currency: "USD"}).format(s.custo)],
+                       ["Custo estimado", s.custo === null ? "—" : dolar(s.custo)],
                        ["Aberta às", relogio(t(s.abriu), fuso)]] : [];
-    const dl = $("pulso-dados");
-    if (dl.dataset.chave !== JSON.stringify(dados)) {
-      dl.dataset.chave = JSON.stringify(dados);
-      dl.replaceChildren(...dados.flatMap(([k, v]) => [cria("dt", "", k), cria("dd", "", v)]));
-    }
-    if (s) $("pulso-link").firstChild.href = `/conversa?id=${encodeURIComponent(s.id)}`;
+    campos(dados);
+    if (s) { const a = $("pulso-link").firstChild; a.href = `/conversa?id=${encodeURIComponent(s.id)}`; poe(a, "Abrir a conversa"); }
     const conta = new Map();
     for (const f of meus) if (f.acao === "ferramenta") conta.set(f.ferramenta, (conta.get(f.ferramenta) || 0) + 1);
     itens($("pulso-ferramentas"), [...conta].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8),
@@ -239,12 +273,36 @@
   }
 
   function escolhe(id, foco) {
-    const antes = escolhida;
+    const antes = escolhida, noAntes = no;
     escolhida = id;
+    no = id ? `run:${id}` : "";
+    grafo?.escolhe(no);
     desenha();
     if (!foco) return;
-    if (id) $("pulso-painel-titulo").focus();
+    if (id) $("pulso-painel-titulo").focus({preventScroll: vista === "grafo"});
+    else if (vista === "grafo") grafo.foca(noAntes);
     else [...$("pulso-sessoes").children].find(tr => tr.dataset.sessao === antes)?.querySelector("button")?.focus();
+  }
+
+  /* clique num nó: a sessão é a mesma da lista; o resto só existe no grafo */
+  function doGrafo(id, foco) {
+    const sessao = id.startsWith("run:") ? id.slice(4) : "";
+    if (!id || sessoes.has(sessao)) { escolhe(sessao, foco); return; }
+    escolhida = "";
+    no = id;
+    grafo.escolhe(id);
+    desenha();
+    if (foco) $("pulso-painel-titulo").focus({preventScroll: true});
+  }
+
+  function trocaVista(v) {
+    vista = v;
+    for (const b of document.querySelectorAll("[data-vista]")) b.setAttribute("aria-pressed", String(b.dataset.vista === v));
+    $("pulso-grafo").hidden = v !== "grafo";
+    $("pulso-lista").hidden = v !== "lista";
+    pag.dataset.vista = v;
+    if (v === "lista" && !escolhida) no = "";
+    desenha();
   }
 
   function desenha() {
@@ -252,16 +310,37 @@
     escolhaDeMaquina();
     numeros();
     lista();
+    if (grafo && vista === "grafo") {
+      if (no && !escolhida && !grafo.tem(no)) { no = ""; grafo.escolhe(""); }
+      grafo.maquina(maquina);
+      grafo.desenha();
+    } else $("grafo-trava").hidden = true;
     painel();
+    pag.toggleAttribute("data-escolhido", !!no);
     const sem = !!(con.caiu || con.entrar);
     pag.classList.toggle("sem-conexao", sem);
     $("pulso-conexao").dataset.conexao = sem ? "caiu" : con.cheio ? "parada" : "viva";
     poe($("pulso-conexao-texto"), conexao(con, fuso));
   }
 
+  /* a linha de baixo do cartão de cada nó */
+  function resumo(n) {
+    const d = n.data, ha_ = iso => `há ${ha(agora() - t(iso))}`;
+    if (n.kind === "agent") return `${maquina ? "" : nomeDa(d.host) + " · "}${d.runs} ${d.runs === 1 ? "sessão" : "sessões"}`;
+    if (n.kind === "issue") return d.title || d.repo;
+    if (n.kind === "artifact") return d.repo;
+    if (n.kind === "gate") return `Espera sua resposta ${ha_(d.since)}`;
+    if (d.ended_at) return `Terminou ${ha_(d.ended_at)}`;
+    const custo = d.cost_usd === null || d.cost_usd === undefined ? "" : ` · ${dolar(d.cost_usd)}`;
+    return `${fazendo({estado: d.state, estacao: d.station, ferramenta: d.tool})} ${ha_(d.since)}${custo}`;
+  }
+  const grafo = raiz.PulsoGrafo ? raiz.PulsoGrafo({escolheu: id => doGrafo(id, true), resumo, nomeDa, ha, agora, lado: () => vista === "grafo"}) : null;
+  for (const b of document.querySelectorAll("[data-vista]")) b.addEventListener("click", () => trocaVista(b.dataset.vista));
+  for (const b of $("grafo-modos").children) b.addEventListener("click", () => { grafo.modo(b.dataset.modo); painel(); });
+
   $("pulso-titulo").tabIndex = -1;
   $("pulso-voltar").addEventListener("click", () => escolhe("", true));
-  pag.addEventListener("keydown", e => { if (e.key === "Escape" && escolhida) escolhe("", true); });
+  pag.addEventListener("keydown", e => { if (e.key === "Escape" && no) escolhe("", true); else if (e.key === "Escape" && grafo) grafo.limpa(); });
   let ultimo = 0;
   setInterval(() => {
     if (!con.caiu && !con.cheio && !con.entrar && Date.now() - ouvido > SILENCIO) { con.caiu = ouvido; abre(); }
@@ -271,6 +350,8 @@
   addEventListener("pagehide", () => fonte && fonte.close());
   addEventListener("pageshow", e => { if (e.persisted) abre(); });
   $("pulso-numeros").hidden = $("pulso-painel").hidden = false;
+  $("pulso-vistas").hidden = !grafo;
   poe($("pulso-conexao-texto"), "Conectando…");
+  if (grafo) trocaVista("grafo");
   abre();
 })(typeof window === "undefined" ? globalThis : window);

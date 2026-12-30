@@ -87,7 +87,7 @@ sessao = lambda app, i="c1": next((s for s in foto(app)["sessoes"] if s["id"] ==
 
 # ---------------------------------------- estados, um por linha da tabela
 app, st, vivo, R = novo("estados")
-check("sem dado: foto vazia", {k: v for k, v in foto(app).items() if k != "agora"} == {"ordem": 0, "maquinas": [], "sessoes": [], "ultima_sessao": None, "chamadas": [], "acoes": []})
+check("sem dado: foto vazia", {k: v for k, v in foto(app).items() if k != "agora"} == {"ordem": 0, "maquinas": [], "sessoes": [], "ultima_sessao": None, "chamadas": [], "acoes": [], "grafo": {"nodes": [], "edges": []}})
 t0 = R.t
 check("lote aceito", post(app, [prompt(t0)])[0] == 200)
 s = sessao(app)

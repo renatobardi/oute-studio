@@ -1,0 +1,39 @@
+{# Gráficos da página Issues (oute-studio#11): SVG do servidor, sem JS e sem estilo na tag. Cada etapa tem a sua cor, a mesma em todos, e nunca é dita só
+   pela cor: a legenda, a dica (<title>) e a tabela trazem o nome e o valor. `p.parts` = as fatias do `issues_tela._split`. #}
+{% macro cor(key) %}<svg class="amostra" viewBox="0 0 8 8" aria-hidden="true"><rect class="e-{{ key }}" width="8" height="8"/></svg>{% endmacro %}
+{% macro legenda(keys, labels) %}<div class="legenda">{% for k in keys %}<span>{{ cor(k) }}{{ labels[k] }}</span>{% endfor %}</div>{% endmacro %}
+{% macro partes(parts, labels) %}{% for x in parts %} · {{ labels[x.key] }} {{ x.usd|usd2 }}{% endfor %}{% endmacro %}
+
+{% macro por_dia(d, labels) %}
+{% set W = 600 %}{% set H = 180 %}{% set n = d.points|length %}
+<div class="linha-grafico larga">
+  <div class="eixo-y"><span>{{ d.max|usd2 }}</span><span>{{ (d.max / 2)|usd2 }}</span><span>0</span></div>
+  <svg class="uso-svg" viewBox="0 0 {{ W }} {{ H }}" preserveAspectRatio="none" role="img" aria-label="Gasto por dia, separado por etapa">
+    <line class="grade tracejada" x1="0" x2="{{ W }}" y1="0" y2="0"/>
+    <line class="grade tracejada" x1="0" x2="{{ W }}" y1="{{ H // 2 }}" y2="{{ H // 2 }}"/>
+    <line class="grade" x1="0" x2="{{ W }}" y1="{{ H }}" y2="{{ H }}"/>
+    {% for p in d.points %}
+    {% set passo = W / n %}{% set bw = [passo * 0.7, 60]|min %}{% set bx = passo * (loop.index0 + 0.5) - bw / 2 %}
+    <g class="coluna" data-dia="{{ p.day }}" data-usd="{{ p.usd }}">
+      <rect class="alvo" x="{{ '%.2f'|format(passo * loop.index0) }}" y="0" width="{{ '%.2f'|format(passo) }}" height="{{ H }}"/>
+      {% for x in p.parts %}<rect class="e-{{ x.key }}" x="{{ '%.2f'|format(bx) }}" y="{{ '%.2f'|format(H - (x.x + x.w) * H) }}" width="{{ '%.2f'|format(bw) }}" height="{{ '%.2f'|format(x.w * H) }}"/>{% endfor %}
+      <title>{{ p.label }} · {{ p.usd|usd2 }}{{ partes(p.parts, labels) }}</title>
+    </g>
+    {% endfor %}
+  </svg>
+  <span></span>
+  <div class="eixo-x centro">{% for p in d.points %}<span>{{ p.tick }}</span>{% endfor %}</div>
+</div>
+{% endmacro %}
+
+{# uma barra empilhada; `rotulo` = o texto da linha, e o que vier no `call`, a segunda linha #}
+{% macro linha(r, rotulo, labels) %}
+<div class="barra-linha issue-barra" data-usd="{{ r.usd }}">
+  <span class="rotulo" title="{{ rotulo }}">{{ rotulo }}{% if caller is defined %}<span class="fino">{{ caller() }}</span>{% endif %}</span>
+  <svg class="barra-svg" viewBox="0 0 100 14" preserveAspectRatio="none" role="img" aria-label="{{ rotulo }}: {{ r.usd|usd2 }}{{ partes(r.parts, labels) }}">
+    <title>{{ rotulo }} · {{ r.usd|usd2 }}{{ partes(r.parts, labels) }}</title>
+    {% for x in r.parts %}<rect class="e-{{ x.key }}" x="{{ '%.2f'|format(x.x * 100) }}" y="0" width="{{ '%.2f'|format(x.w * 100) }}" height="14"/>{% endfor %}
+  </svg>
+  <span class="valor">{{ r.usd|usd2 }}</span>
+</div>
+{% endmacro %}

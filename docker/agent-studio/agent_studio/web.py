@@ -37,7 +37,7 @@ from . import (acks as acks_mod, acoes as acoes_mod, alert_text, conversations a
                sessions as sess_mod, subscription as sub_mod, tabela as tabela_mod, tools as tools_mod, tz as tz_mod, usage as usage_mod)
 from . import alerts as alerts_mod
 from . import cost as cost_mod
-from . import loading as loading_mod
+from . import issues_tela, loading as loading_mod
 from . import maquinas as maquinas_mod
 from . import marcar as marcar_mod, phase as phase_mod
 from . import usage_charts as charts_mod
@@ -53,7 +53,7 @@ GRUPO_INVALIDO = "grupo inválido: só o Bash tem grupos"
 CONVERSA_LOGS = "/conversa/logs"
 MAX_LOGIN_BODY = 4096
 MAQUINAS, MAQUINA = "/maquinas", "/maquina"
-WINDOWED = ("/", CONVERSAS, SESSOES, "/uso", "/ferramentas", FERRAMENTA, "/rodadas", MAQUINAS, MAQUINA)   # telas com período
+WINDOWED = ("/", CONVERSAS, SESSOES, "/issues", "/uso", "/ferramentas", FERRAMENTA, "/rodadas", MAQUINAS, MAQUINA)   # telas com período
 # janelas prontas das quatro telas com período (#527; horas -> rótulo); a URL aceita também from/to, como o /v1/usage, e de/ate no fuso da tela
 WINDOWS = (("24", "24 horas"), ("168", "7 dias"), ("720", "30 dias"), ("8784", "366 dias"))
 MAX_HOURS = 24 * 366  # janela máxima (ADR-08); app.py usa o mesmo valor em `hours`
@@ -423,7 +423,9 @@ def mount(app, store, auth, config, tel, window, surreal=None):
             path_window(path, q)
         if path in ("/", "/uso"):
             sub_mod.check(q.get(sub_mod.PARAM, ""))
-        tables = {CONVERSAS: (conv_mod.TABLE,), SESSOES: (sess_mod.TABLE, sess_mod.LOOSE),
+        if path == "/issues":
+            issues_tela.parse(q)
+        tables = {"/issues": (issues_tela.TABLE,), CONVERSAS: (conv_mod.TABLE,), SESSOES: (sess_mod.TABLE, sess_mod.LOOSE),
                   "/uso": usage_mod.TABLES,
                   "/pedidos": (prop_mod.PENDING_TABLE, prop_mod.RECENT_TABLE), "/rodadas": (etapas_mod.TABLE,)}
         if path in tables:
@@ -466,7 +468,7 @@ def mount(app, store, auth, config, tel, window, surreal=None):
         back = "/" + nav
         if nav in ("conversas", "sessoes"):
             group = "Telemetria"
-        elif nav in ("uso", "ferramentas", "precos", "planos"):
+        elif nav in ("issues", "uso", "ferramentas", "precos", "planos"):
             group = "Análise"
         elif nav == "maquinas":
             group = "Máquinas"
@@ -921,6 +923,35 @@ def mount(app, store, auth, config, tel, window, surreal=None):
                     charts=charts_mod.build(data, by_role, by_phase, by_sub),
                     from_ns=from_ns, to_ns=to_ns, windows=WINDOWS, repo=repo, sub=sub or "", repos=repos,
                     **period(q, from_ns, to_ns, config.tz))
+
+    # ------------------------------------------------ gasto por issue (oute-studio#11): só leitura
+    @screen("/issues")
+    async def issues(request: Request):
+        if (denied := await gate(request)) is not None:
+            return denied
+        q = request.query_params
+        try:
+            from_ns, to_ns = request_window(request, "/issues")
+            filters = issues_tela.parse(q)
+            (state,) = table_states(q, issues_tela.TABLE)
+        except ValueError as e:
+            return error(request, 400, str(e))
+        repo = q.get("repo", "")
+        raw, failed = await read(request, "issues", store.issues_fine, from_ns, to_ns, config.prices, config.tz, repo_mod.parse(repo), cost_mode(q) == "pago")
+        if failed:
+            return failed
+        repos = []
+        if getattr(request.state, "block", None) in (None, "filtros"):
+            repos, failed = await read(request, "repositórios das issues", store.repos, from_ns, to_ns)
+            if failed:
+                return failed
+        data = await run_in_threadpool(issues_tela.build, raw, filters)
+        (t,), keep = table_ctx(q, "/issues", (issues_tela.TABLE, state, data["rows"]))
+        views_ = [(name, "/issues" + ("?" + urlencode(pairs) if pairs else ""), now) for name, pairs, now in issues_tela.views(loading_mod.pairs(q), q)]
+        clear = [(k, v) for k, v in loading_mod.pairs(q) if k not in issues_tela.PARAMS and k != "pag"]
+        return page(request, "issues.html", d=data, t=t, keep=keep, f=filters, complete=raw["complete"], views=views_, labels=issues_tela.LABELS,
+                    stages=issues_tela.STAGES, sources=issues_tela.SOURCES, rounds=issues_tela.ROUNDS, clear_url="/issues" + ("?" + urlencode(clear) if clear else ""),
+                    from_ns=from_ns, to_ns=to_ns, windows=WINDOWS, repo=repo, repos=repos, **period(q, from_ns, to_ns, config.tz))
 
     # ------------------------------------------------ pedidos do canal de aprovação (#208): só leitura
     async def proposal_state(request, what, fn, *args):

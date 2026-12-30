@@ -16,6 +16,19 @@ O studio passa a saber, em memória, o que cada sessão está fazendo agora, e a
 
 **No servidor:** ainda não instalada.
 
+## 1.3.0 (29/12/2026)
+
+A página **Issues**, no grupo Análise: quanto cada issue gastou, e em quê.
+
+- Uma linha por issue, com o gasto em escrever, corrigir e auditar, o número de auditorias, o total e o último gasto. Toda coluna ordena.
+- Filtros por período, repositório, etapa, modelo, número de auditorias, origem do número da issue e busca por nome, issue ou PR. Três visões prontas: Mais caras, Muitas voltas (4 auditorias ou mais) e Número deduzido. Filtro e visão ficam no endereço da página.
+- Três gráficos que seguem os filtros: gasto por dia, issues que mais gastaram e gasto médio pelo número de auditorias.
+- Preço de lista ou parte da mensalidade, com a explicação de cada um na tela. O dólar é estimativa para comparar issues.
+- O que não tem issue aparece à parte, com as conversas que mais gastaram. Sem filtro, o total é o da página Uso.
+- Ainda não mostra título nem estado da issue no GitHub, nem épicos: o oute-kit precisa mandar esses dados antes.
+
+**No servidor:** ainda não instalada.
+
 ## 1.2.0 (29/12/2026)
 
 O studio passa a saber de qual issue é cada conversa, também no histórico. É a base da página Issues, que vem na próxima versão.

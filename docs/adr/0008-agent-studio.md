@@ -426,6 +426,7 @@ O Uso e o `GET /v1/usage` passam a responder onde os tokens de cada sessão fora
 - **Quando:** rotina a cada minuto, em lotes, com a leitura fora da trava do escritor. Uma consulta feita durante a primeira leitura não espera: responde com `complete: false`.
 - **Custo:** o do `usage.aggregate`, com as chaves `issue`, `issue_source` e `stage`. Issues, "sem issue" e, no custo pago, os dias sem uso somam o total.
 - **`GET /v1/issues`:** janela do `/v1/usage`, `repo=` e `custo=pago`; credencial de leitura.
+- **Página `/issues` (1.3.0, `issues_tela.py`):** parte do mesmo corte fino (`issues.fine`, com a conversa). `etapa` e `modelo` escolhem chamadas; `origem`, `voltas` (mínimo de auditorias) e `busca` escolhem issues e tiram da conta o que não tem issue. Números, gráficos e tabela somam sempre igual; sem filtro, é o total de `/uso`. Auditorias = conversas de auditoria da issue na janela. Cada visão pronta é um endereço com filtros e ordem.
 - **Medido** com dados gerados (1,6 milhão de spans, 900 mil logs, 12 mil conversas, 700 issues, 2 threads): histórico lido em 11 s, passada seguinte em 0,1 s, 30 dias em 0,8 s e 90 dias em 2,2 s.
 - **Código:** `agent_studio/issues.py`. Teste: `tests/agent-studio-issues.test.sh`.
 

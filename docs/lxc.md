@@ -76,4 +76,4 @@ No ensaio de `admin/ensaiar-troca`, no servidor, com uma cópia do banco real (4
 
 Em 30/12/2026, no servidor de verdade: o LXC criado, o estado remontado a partir da cópia do bucket, o coletor alcançando o endereço da rede privada, e o primeiro deploy automático, com a assinatura conferida.
 
-O `admin/trocar-lxc` só foi ensaiado com comandos falsos (`tests/trocar-lxc.test.sh`).
+No mesmo dia, a troca. Com um banco de 4,8 GB, o novo ficou pronto 353 segundos depois da parada do antigo, e o endereço voltou a responder uns 10 minutos depois dela. Duas coisas falharam e foram corrigidas: o `oute up` procurava uma imagem do oute-agent que já não existia, e o serviço da cópia diária não conseguia chamar o `lxc`. O passo `volta` ainda não rodou no servidor.

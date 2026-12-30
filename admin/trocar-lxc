@@ -35,6 +35,18 @@ espera() {   # <o que> <comando…>: até 10 minutos
 novo_pronto() { [[ "$(curl -s -o /dev/null -m 10 -w '%{http_code}' "http://$ONDE/readyz" || true)" == 200 ]]; }
 saudavel() { [[ "$(docker inspect -f '{{.State.Health.Status}}' "$1" </dev/null 2>/dev/null)" == healthy ]]; }
 
+# Só o coletor: um `oute up` inteiro recriaria o oute-agent e mataria as sessões abertas nele. O `oute` confere a imagem
+# da versão dele antes de tudo, mesmo sem usá-la aqui, e ela pode já ter saído do ghcr: a que está no servidor ganha o nome.
+so_coletor() {
+  local nome atual
+  nome="ghcr.io/renatobardi/oute-agent:$(tr -d '[:space:]' < "$AGENTE/VERSION")"
+  if ! docker image inspect "$nome" </dev/null >/dev/null 2>&1; then
+    atual="$(docker inspect -f '{{.Image}}' oute-agent </dev/null 2>/dev/null || docker inspect -f '{{.Image}}' oute-agent-studio </dev/null)"
+    docker tag "$atual" "$nome" </dev/null
+  fi
+  (cd "$AGENTE" && "$ANTIGO" up --no-deps otel-collector) </dev/null
+}
+
 desfaz() {
   local rc=$?
   trap - EXIT; trap '' INT TERM HUP
@@ -90,8 +102,7 @@ coletor() {
     cp -p "$env" "$env.antes-da-troca"
     sed -i 's/^[[:space:]]*OUTE_AGENT_STUDIO=/#troca-lxc# &/' "$env"
   fi
-  # só o coletor: um `oute up` inteiro recriaria o oute-agent e mataria as sessões abertas nele
-  (cd "$AGENTE" && "$ANTIGO" up --no-deps otel-collector) </dev/null
+  so_coletor || die "o coletor não subiu com o endereço novo. Ele segue com a fila; corrija e rode este passo de novo"
   docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' oute-otel-collector </dev/null | grep -qxF "AGENT_STUDIO_URL=$url" \
     || die "o coletor não ficou com o endereço novo"
   [[ "$(docker inspect -f '{{.State.StartedAt}}' oute-agent </dev/null 2>/dev/null || true)" == "$agente" ]] || echo "aviso: o oute-agent foi reiniciado" >&2
@@ -110,7 +121,7 @@ volta() {
   espera "o SurrealDB antigo" saudavel oute-surrealdb
   docker start oute-agent-studio </dev/null >/dev/null
   espera "o studio antigo" saudavel oute-agent-studio
-  (cd "$AGENTE" && "$ANTIGO" up --no-deps otel-collector) </dev/null
+  so_coletor || echo "aviso: o coletor não subiu; o studio antigo está no ar e a telemetria do servidor espera na fila" >&2
   echo "VOLTA OK: o studio antigo está no ar. Agora volte o endereço (vhosts.yml). Depois, traga o que chegou no meio:"
   echo "  cd $AGENTE && scripts/oute studio replay --from $(cat "$HORA" 2>/dev/null || echo '<hora da parada>') --to \$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }

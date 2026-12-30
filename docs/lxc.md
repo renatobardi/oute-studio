@@ -42,31 +42,22 @@ O studio de hoje não para e não muda. Dá para fazer dias antes.
 
 ## O dia da mudança
 
-Num horário sem agente rodando no oute-agent do servidor: o passo 5 recria os containers dele. Enquanto o studio está parado, a telemetria espera na fila em disco de cada máquina e chega depois, com a hora certa.
+O studio fica fora do ar entre os passos 2 e 3, por volta de 10 minutos. Enquanto isso, a telemetria espera na fila em disco de cada máquina e chega depois, com a hora certa. O oute-agent do servidor não reinicia. O monitor do endereço avisa que ele caiu e que voltou: é esperado.
 
-1. No servidor, na pasta do oute-agent: `oute studio backup` e `oute studio backup --check latest`. Anote as linhas e a hora.
-2. Pare o studio de prova: `sudo systemctl stop oute-studio-deploy.timer` e, em `~/oute-studio`, `scripts/oute-studio down`.
-3. Pare o antigo, sem remover nada: `docker stop -t 60 oute-agent-studio`. Nunca `oute down`.
-4. Leve o banco e suba o novo:
-
-    ```bash
-    scripts/oute-studio carrega --da-pasta <pasta do DuckDB de hoje>
-    scripts/oute-studio rebuild-state
-    ```
-
-    No MacBook, `ops/provision_lxc.sh --up` tem de terminar com "o studio responde".
-5. Vire o endereço: aplique `vhosts.yml`, no `oute-infra-ops`, com o endereço novo já no catálogo. Depois tire `OUTE_AGENT_STUDIO=1` do `.env` do oute-agent e rode `oute up`: o coletor passa a usar o endereço da rede privada.
-6. `docker stop oute-surrealdb`, `sudo systemctl start oute-studio-deploy.timer` e aplique `studio-backup.yml`. Rode a cópia uma vez: `sudo systemctl start oute-studio-backup.service`.
-7. Confira: `scripts/oute-studio backup --check latest` com linhas iguais ou maiores que as do passo 1, uma sessão nova do mini e outra do servidor na tela.
+1. **Antes, sem parar nada.** Faça o merge dos dois PRs do dia (o do endereço, no `oute-catalog`, e o da cópia diária, no `oute-infra-ops`) e rode `vhosts.yml` e `studio-backup.yml` com `--check --diff`. No servidor, `git -C ~/oute-studio pull --ff-only`. Depois do merge, não aplique `vhosts.yml` nem `studio-backup.yml` antes da hora: o endereço viraria para o studio de prova.
+2. **Leve o banco.** No terminal do servidor: `~/oute-studio/admin/trocar-lxc leva`. Ele guarda uma cópia no bucket e a confere, para o studio de prova e o antigo, leva o banco, remonta o estado e espera o novo responder. Se algo falhar, o antigo volta sozinho. No fim, tem de aparecer `LEVA OK`.
+3. **Vire o endereço.** No MacBook, aplique `vhosts.yml`. O studio volta ao ar aqui.
+4. **Coletor do servidor.** `~/oute-studio/admin/trocar-lxc coletor`: só o coletor é recriado, com o endereço da rede privada. O SurrealDB antigo para, e o deploy automático volta. No fim, `COLETOR OK`.
+5. **Cópia diária.** Aplique `studio-backup.yml` e rode uma vez: `sudo systemctl start oute-studio-backup.service`. Tem de ser no mesmo dia: a cópia antiga não funciona mais.
+6. **Confira.** `~/oute-studio/scripts/oute-studio backup --check latest`, com linhas iguais ou maiores que as do passo 2, e na tela uma sessão nova do mini e as máquinas com dado de agora.
 
 ## Como voltar
 
 O studio antigo e a pasta dele continuam no servidor, parados na hora da mudança.
 
-1. `sudo systemctl stop oute-studio-deploy.timer` e `scripts/oute-studio down`.
-2. Volte o endereço no catálogo e aplique `vhosts.yml`.
-3. Ponha `OUTE_AGENT_STUDIO=1` de volta no `.env` do oute-agent e rode `oute up`. O antigo sobe com o banco dele.
-4. Traga do bucket o que chegou enquanto o novo estava no ar: `oute studio replay --from <hora do passo 1> --to <agora>`. O que já existe não se repete.
+1. No servidor, `~/oute-studio/admin/trocar-lxc volta`: para o novo, sobe o antigo com o banco dele e devolve o coletor.
+2. Reverta os dois PRs do dia e aplique `vhosts.yml` e `studio-backup.yml`.
+3. Rode o `oute studio replay` que o passo 1 mostrou: ele traz do bucket o que chegou enquanto o novo estava no ar. O que já existe não se repete.
 
 Apagar o studio antigo e a pasta dele é outra decisão, para semanas depois.
 
@@ -83,4 +74,6 @@ Em 29/12/2026, fora do servidor, com o código que está no ar (0.8.14), Docker 
 
 No ensaio de `admin/ensaiar-troca`, no servidor, com uma cópia do banco real (4,3 GB), a primeira abertura levou 40 segundos: ela preenche a tabela `oute_events`. As seguintes só conferem a contagem. O deploy espera até 10 minutos.
 
-Falta provar no servidor: a criação do LXC pelo LXD de verdade, a conferência da assinatura e o passo 6 da preparação.
+Em 30/12/2026, no servidor de verdade: o LXC criado, o estado remontado a partir da cópia do bucket, o coletor alcançando o endereço da rede privada, e o primeiro deploy automático, com a assinatura conferida.
+
+O `admin/trocar-lxc` só foi ensaiado com comandos falsos (`tests/trocar-lxc.test.sh`).

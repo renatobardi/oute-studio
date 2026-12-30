@@ -2,6 +2,17 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
+## 1.8.1 (30/12/2026)
+
+O dia da ida para o LXC vira três comandos, em `admin/trocar-lxc`: `leva`, `coletor` e `volta`.
+
+- `leva` guarda uma cópia, para o studio antigo, leva o banco e sobe o novo. Se algo falha no meio, o antigo volta sozinho.
+- `coletor` troca só o coletor do servidor: o oute-agent não reinicia, e as sessões abertas nele seguem.
+- `volta` põe o studio antigo de novo no ar, com o banco dele.
+- O studio em si não muda nesta versão.
+
+**No servidor:** ainda não instalada.
+
 ## 1.8.0 (30/12/2026)
 
 O Pulso abre em **grafo**: um mapa ao vivo de quem trabalha, em qual issue, e do que está esperando por você.

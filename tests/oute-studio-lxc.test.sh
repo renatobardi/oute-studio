@@ -91,7 +91,12 @@ if docker compose version >/dev/null 2>&1; then
   cfg "${V[@]}" > "$TMP/novo.json"
   j() { jq -e "$1" "$TMP/novo.json" >/dev/null; }
   check "compose do LXC: porta só no endereço dado"              j '.services["agent-studio"].ports | length == 1 and .[0].host_ip == "192.0.2.46"'
-  check "compose do LXC: sem o volume montado, não cria pasta"   j '[.services["agent-studio"].volumes[] | select(.source == "/srv/studio/dados")] | length == 1 and .[0].bind.create_host_path == false'
+  # o Compose do CI omite o `false` e o novo omite o `true`: vale o que ele entendeu, comparado com o mesmo arquivo em `true`
+  sed 's/create_host_path: false/create_host_path: true/' "$ROOT/deploy/compose.yaml" > "$TMP/cria.yaml"
+  dados() { jq -ce '[.services["agent-studio"].volumes[] | select(.source == "/srv/studio/dados")] | select(length == 1) | .[0].bind' "$1"; }
+  env "${V[@]}" docker compose -f "$TMP/cria.yaml" config --format json > "$TMP/cria.json" 2>&1
+  nao_cria() { local a b; a="$(dados "$TMP/novo.json")" && b="$(dados "$TMP/cria.json")" && [ "$a" != "$b" ]; }
+  check "compose do LXC: sem o volume montado, não cria pasta"   nao_cria
   check "compose do LXC: um usuário só do banco do studio"       j '.services["agent-studio"].environment | .AGENT_STUDIO_SURREAL_AUTH == "database" and .AGENT_STUDIO_SURREAL_USER == "app_prd"'
   for k in "${!V[@]}"; do
     o=("${V[@]}"); unset "o[$k]"

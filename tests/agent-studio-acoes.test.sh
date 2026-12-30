@@ -211,7 +211,7 @@ PLAIN = "http" + ":" + "//"   # esquema sem TLS montado de partes (sem literal h
 class Req:
     def __init__(self, **h): self.headers = {k.replace("_", "-"): v for k, v in h.items()}
 ok = lambda origin, host: marcar.origin_ok(Req(origin=origin, host=host)) if origin is not None else marcar.origin_ok(Req(host=host))
-check("origin: https igual ao Host vale", ok("https://agent-studio.oute.pro", "agent-studio.oute.pro"))
+check("origin: https igual ao Host vale", ok("https://studio.example", "studio.example"))
 check("origin: sem Origin ou sem Host, não", not ok(None, "a.example") and not marcar.origin_ok(Req(origin="https://a.example")))
 check("origin: host diferente, porta diferente, caminho e userinfo, não",
       not ok("https://b.example", "a.example") and not ok("https://a.example:8443", "a.example") and not ok("https://a.example/x", "a.example")

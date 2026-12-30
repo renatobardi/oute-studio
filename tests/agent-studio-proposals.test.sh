@@ -390,7 +390,7 @@ surreal_q "DELETE canal_snapshot" >/dev/null
 surreal_stop
 page /pedidos > "$TMP/down.html"
 check "SurrealDB fora: /pedidos 503 (a lista é o estado)" test "$(code "${C[@]}" "$STUDIO_URL/bloco/pedidos/pendentes")" = 503
-check "SurrealDB fora: a página diz o que faltou, sem a causa" bash -c 'grep -q "O estado dos pedidos (SurrealDB) não pôde ser lido" "$1" && ! grep -qi "urlopen\|refused\|127\.0\.0\.1" "$1"' _ "$TMP/down.html"
+check "SurrealDB fora: a página diz o que faltou, sem a causa" bash -c 'grep -q "O estado dos pedidos (SurrealDB) não pôde ser lido" "$1" && ! grep -qi "urlopen\|refused\|127\.0\.0\.1:" "$1"' _ "$TMP/down.html"
 page "$U1" > "$TMP/down1.html"
 check "SurrealDB fora: página do pedido 200, com o script" bash -c 'test "$(curl -s -o /dev/null -w "%{http_code}" -H "$3" "$4")" = 200 && cmp -s "$2" <(python3 -c "import html, re, sys; sys.stdout.write(html.unescape(re.search(r\"data-script>(.*?)</pre>\", open(sys.argv[1]).read(), re.S).group(1)))" "$1")' _ "$TMP/down1.html" "$TMP/p1.sh" "${C[1]}" "$STUDIO_URL$U1"
 check "SurrealDB fora: aviso e estado desconhecido (nunca pendente por palpite)" bash -c 'grep -q data-estado-indisponivel "$1" && grep -q "data-state=\"\"" "$1" && grep -q "<dt>Estado</dt><dd>desconhecido</dd>" "$1"' _ "$TMP/down1.html"

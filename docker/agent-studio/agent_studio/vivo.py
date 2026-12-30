@@ -16,7 +16,8 @@ primeira contagem, `tokens` é `null` (não medido).
 não são guardados; nome que não tem cara de nome (`_nome`) não sai.
 
 **Canal.** Cada cliente tem uma fila de `FILA` mensagens. Encheu, a fila é jogada fora e ele recebe uma `foto` nova. As mensagens
-são texto pronto, o mesmo objeto para todos. O campo `tipo` do `fato` é aberto: os nós e as ligações do grafo (#17) entram por ele.
+são texto pronto, o mesmo objeto para todos. O campo `tipo` do `fato` é aberto: os nós e as ligações do grafo (`grafo.py`, #17)
+entram por ele.
 """
 import asyncio
 import contextlib
@@ -33,6 +34,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from . import estacao as est_mod
+from . import grafo as grafo_mod
+from .issues import number
 from .state import SNAPSHOT_EVENT, SNAPSHOT_MAX, iso
 from .store import EVENTS
 
@@ -51,7 +54,7 @@ PEDIDO_NS = 7 * 86400 * SEC  # pedido sem decisão há mais que isto deixa de co
 FOLGA_NS = 60 * SEC          # a lista da outbox só derruba o pedido mais velho que ela por esta folga (a regra do proposals.py)
 FUTURO_NS = 300 * SEC        # hora à frente do studio além disto: relógio errado, o fato é ignorado
 BATIMENTO_NS = 60 * SEC      # a janela do `bpm`: respostas e ferramentas que terminaram no último minuto
-MAX_SESSOES, MAX_PEDIDOS, MAX_ABERTAS, MAX_CHAMADAS, MAX_VISTOS = 500, 2000, 200, 200, 200_000
+MAX_SESSOES, MAX_PEDIDOS, MAX_ABERTAS, MAX_CHAMADAS, MAX_VISTOS, MAX_SUBS = 500, 2000, 200, 200, 200_000, 50
 
 BATIDA_S = 15.0
 ENVIO_S = 30.0               # cliente que não recebe nada por este tempo é desligado
@@ -62,12 +65,13 @@ RECONTA_S = 2.0
 
 FERRAMENTA, ESPERANDO, ERRO, PENSANDO, QUIETA = "ferramenta", "esperando", "erro", "pensando", "quieta"
 
-PROMPT, DECISAO, RESULTADO, CHAMADA, FALHA = "user_prompt", "tool_decision", "tool_result", "api_request", "api_error"
-_CLAUDE = (PROMPT, DECISAO, RESULTADO, CHAMADA, FALHA)
+PROMPT, DECISAO, RESULTADO, CHAMADA, FALHA, CONCLUIU = "user_prompt", "tool_decision", "tool_result", "api_request", "api_error", "subagent_completed"
+_CLAUDE = (PROMPT, DECISAO, RESULTADO, CHAMADA, FALHA, CONCLUIU)
 _EVENTOS = {**{e: e for e in _CLAUDE}, **{f"claude_code.{e}": e for e in _CLAUDE}}
 PROPOSTO, DECIDIDO = "oute.canal.proposed", "oute.canal.decided"
 PERGUNTA, RESPOSTA, FECHADA = "oute.swarm.round.asked", "oute.swarm.round.answered", "oute.swarm.round.closed"
-_GATE = (PROPOSTO, DECIDIDO, PERGUNTA, RESPOSTA, FECHADA, SNAPSHOT_EVENT)
+ABERTA, REMOVIDA = "oute.swarm.session.spawned", "oute.task.removed"   # quem abriu a sessão, e a tarefa que acabou
+_GATE = (PROPOSTO, DECIDIDO, PERGUNTA, RESPOSTA, FECHADA, SNAPSHOT_EVENT, ABERTA, REMOVIDA)
 _PROXY = "ai_memory.llm_request"   # o span do oute-llm-proxy: a única chamada que vai ao OpenRouter
 
 _NOME = re.compile(r"[\w][\w .:/@#+\[\]-]{0,79}\Z")
@@ -100,7 +104,8 @@ def _seq(a):
 
 class Sessao:
     __slots__ = ("id", "maquina", "tarefa", "rodada", "repo", "nome", "papel", "modelo", "modelo_ns", "contexto", "ultimo", "pensa", "respondeu",
-                 "abertas", "fechadas", "resultado", "falhou", "falhou_visto", "estacao", "estacao_ns", "chamadas", "base", "soma", "corte", "suja", "abriu")
+                 "abertas", "fechadas", "resultado", "falhou", "falhou_visto", "estacao", "estacao_ns", "chamadas", "base", "soma", "corte", "suja", "abriu",
+                 "issue", "pr", "fase", "slug", "subs", "pai", "fim")
 
     def __init__(self, sid):
         self.id = sid
@@ -115,6 +120,9 @@ class Sessao:
         self.base = None                # a soma do DuckDB antes do corte; `None` = ainda não contada
         self.soma = [0, 0, 0, 0.0]
         self.suja = True
+        self.issue = self.pr = self.fase = self.slug = None
+        self.subs = {}                  # agent_id -> `Sessao` do subagente: só para o grafo, os números dele somam na mãe
+        self.pai, self.fim = None, 0    # do subagente: quem o abriu (`None` = a sessão) e a hora em que terminou
 
 
 class Cliente:
@@ -154,6 +162,9 @@ class Vivo:
         self.chamadas = deque(maxlen=MAX_CHAMADAS)
         self.acoes = deque(maxlen=MAX_CHAMADAS)   # ferramentas que terminaram e prompts
         self.ultima = 0                  # o último fato de qualquer sessão, para a tela sem ninguém trabalhando
+        self.abertas_por = OrderedDict() # (rodada, nome da sessão) -> (hora, repositório, issue) do `session.spawned`
+        self.removidas = OrderedDict()   # tarefa -> hora em que foi removida
+        self.grafo = grafo_mod.Grafo()
         self.vistos = OrderedDict()      # dedupe_key -> hora do fato
         self.ordem = 0
         self.publicado = {}              # ("sessao"|"maquina", id) -> o que os clientes têm
@@ -205,7 +216,7 @@ class Vivo:
         s = self.sessoes.get(sid)
         if ev:
             self.ultima = max(self.ultima, t)
-        if agora - t > SOME_NS:
+        if agora - t > SOME_NS and not self._de_quem_espera(r):
             # atrasado: não cria sessão nem muda estado; se é uma chamada de sessão viva, o total dela é contado de novo
             if s and ev == CHAMADA:
                 s.suja = True
@@ -218,11 +229,16 @@ class Vivo:
             return
         if s is None:
             if len(self.sessoes) >= MAX_SESSOES:
-                del self.sessoes[min(self.sessoes.values(), key=lambda x: x.ultimo).id]
+                esperas = self._esperas()
+                del self.sessoes[min(self.sessoes.values(), key=lambda x: (self._presa(x, esperas), x.ultimo)).id]
             s = self.sessoes[sid] = Sessao(sid)
         self._origem(s, t, r, res)
         s.ultimo, s.abriu = max(s.ultimo, t), min(t, s.abriu or t)
         sub = bool(a.get("agent_id")) or str(a.get("query_source") or "").startswith("agent")   # o subagente soma na sessão mãe
+        if a.get("agent_id"):
+            self._sub(s, t, ev, a, agora)
+        if ev == CONCLUIU:
+            return
         if ev == PROMPT:
             s.pensa = max(s.pensa, t)
             self._em(s, est_mod.CLAUDE, t)
@@ -237,6 +253,34 @@ class Vivo:
         else:
             self._chamada_claude(s, t, a, sub)
 
+    def _sub(self, s, t, ev, a, agora):
+        """O mesmo fato, visto pelo subagente: ele é uma execução do grafo, com o próprio estado."""
+        aid = _nome(a.get("agent_id"))
+        if not aid:
+            return
+        x = s.subs.get(aid)
+        if x is None:
+            if len(s.subs) >= MAX_SUBS:
+                del s.subs[min(s.subs, key=lambda k: s.subs[k].ultimo)]
+            x = s.subs[aid] = Sessao(f"{s.id}/{aid}")
+            x.papel = "subagente"
+        if t >= x.ultimo:
+            x.maquina, x.pai = s.maquina, _nome(a.get("parent_agent_id"))
+        x.nome = x.nome or _nome(a.get("agent.name")) or _nome(a.get("agent_type"))
+        x.abriu = min(t, x.abriu or t)
+        if ev == CONCLUIU:
+            x.fim = max(x.fim, t)
+            x.abriu = min(x.abriu, max(0, t - _int(a.get("duration_ms")) * 1_000_000))
+        x.ultimo = max(x.ultimo, t)
+        if ev == DECISAO:
+            self._decisao(x, t, a, False)
+        elif ev == RESULTADO:
+            self._termina(x, t, a, False, agora)
+        elif ev in (CHAMADA, FALHA):
+            x.respondeu = max(x.respondeu, t)
+            if ev == CHAMADA and t >= x.modelo_ns:
+                x.modelo_ns, x.modelo = t, _nome(a.get("model")) or x.modelo
+
     @staticmethod
     def _em(s, estacao, t):
         if t >= s.estacao_ns:
@@ -250,6 +294,7 @@ class Vivo:
         s.tarefa, s.rodada = _nome(r.get("oute_task_id")) or s.tarefa, _nome(r.get("oute_swarm_round")) or s.rodada
         issue, pr, fase = _nome(res.get("oute.task.issue")), _nome(res.get("oute.task.pr")), res.get("oute.phase")
         s.nome = f"PR {pr}" if pr else f"Issue {issue}" if issue else _nome(res.get("oute.task.slug")) or s.nome
+        s.issue, s.pr, s.fase, s.slug = number(res.get("oute.task.issue")), number(res.get("oute.task.pr")), fase, _nome(res.get("oute.swarm.session"))
         if res.get("oute.swarm.step"):
             s.papel = "revisora"
         elif fase == "qa":
@@ -289,7 +334,8 @@ class Vivo:
         servidor = _nome(p.get("mcp_server_name")) or (_nome(nome.split("__")[1]) if nome.startswith("mcp__") and nome.count("__") >= 2 else None)
         return servidor or nome, est_mod.da_ferramenta(nome, servidor, p.get("full_command") or p.get("bash_command"))
 
-    def _resultado(self, s, t, a, sub, agora):
+    def _termina(self, s, t, a, sub, agora):
+        """A ferramenta terminou. -> (nome, estação)."""
         uso = a.get("tool_use_id")
         aberta = s.abertas.pop(uso, None) if uso else None
         if uso:
@@ -304,6 +350,10 @@ class Vivo:
         self._em(s, onde, t)
         if not sub:
             s.pensa = max(s.pensa, t)
+        return nome, onde
+
+    def _resultado(self, s, t, a, sub, agora):
+        nome, onde = self._termina(s, t, a, sub, agora)
         self._acao(s, t, "ferramenta", ferramenta=nome, estacao=onde, ok=str(a.get("success")).lower() != "false", duracao_ms=_int(a.get("duration_ms")))
         self._bate(s.maquina, t)
 
@@ -334,11 +384,15 @@ class Vivo:
                        "saida": _int(r.get("output_tokens"))}, t, fim)
 
     def _acao(self, s, t, tipo, **dado):
+        if self.agora() - t > SOME_NS:   # fato antigo de quem espera: conta para o estado, não é novidade
+            return
         a = {"sessao": s.id, "maquina": s.maquina, "acao": tipo, "hora": iso(t), **dado}
         self.acoes.append((t, a))
         self._fato("acao", acao=a)
 
     def _chamada(self, c, inicio, fim):
+        if self.agora() - fim > SOME_NS:
+            return
         c = {**c, "inicio": iso(max(0, inicio)), "fim": iso(fim)}
         self.chamadas.append((fim, c))
         self._fato("chamada", chamada=c)
@@ -360,6 +414,15 @@ class Vivo:
                 self.listas[host] = (t, set(ids))
             return
         rodada = _nome(pega("oute.swarm.round"))
+        if nome in (ABERTA, REMOVIDA):
+            onde = self.abertas_por if nome == ABERTA else self.removidas
+            chave = (rodada, _nome(pega("oute.swarm.session"))) if nome == ABERTA else _nome(pega("oute.task.id"))
+            valor = (t, _nome(pega("oute.swarm.repo")), number(pega("oute.swarm.issue"))) if nome == ABERTA else (t,)
+            if chave and (nome == REMOVIDA or all(chave)) and valor[0] >= onde.get(chave, (0,))[0]:
+                onde[chave] = valor
+                if len(onde) > MAX_PEDIDOS:
+                    onde.popitem(last=False)
+            return
         chave = _nome(pega("oute.canal.id")) if nome in (PROPOSTO, DECIDIDO) else rodada and f"rodada:{rodada}"
         if not chave:
             return
@@ -379,10 +442,46 @@ class Vivo:
             del self.pedidos[chave]
 
     # ------------------------------------------------ cálculo
+    def _esperas(self):
+        """Quem tem pedido sem decisão -> a hora do mais velho."""
+        esperas = {}
+        for t, _, dona in self.pedidos.values():
+            if dona:
+                esperas[dona] = min(t, esperas.get(dona, t))
+        return esperas
+
+    def espera_de(self, s, dona):
+        """`declared` se o pedido diz a sessão, `inferred` se só diz a rodada (quem pergunta é a coordenadora), `None` se não é dela."""
+        if dona in (s.id, s.tarefa):
+            return "declared"
+        return "inferred" if s.papel == "coordenadora" and s.rodada == dona else None
+
+    def _presa(self, s, esperas):
+        return not self.terminou(s) and any(self.espera_de(s, k) for k in (s.id, s.tarefa, s.rodada) if k and k in esperas)
+
+    def terminou(self, s):
+        """A hora em que a tarefa da sessão foi removida, ou 0. Fato depois disso é uma volta."""
+        t = self.removidas.get(s.tarefa, (0,))[0] if s.tarefa else 0
+        return t if t >= s.ultimo else 0
+
+    def _de_quem_espera(self, r):
+        donas = {p[2] for p in self.pedidos.values() if p[2]}
+        sem_nome = not r["_res"].get("oute.swarm.session")
+        return bool(donas & {r.get("session_id"), r.get("oute_task_id"), r.get("oute_swarm_round") if sem_nome else None})
+
     def _limpa(self, agora):
-        for k in [k for k, s in self.sessoes.items() if agora - s.ultimo > SOME_NS and not self._aberta(s, agora)]:
+        for k, (t, host, _) in list(self.pedidos.items()):
+            hora, ids = self.listas.get(host, (0, ()))
+            sem_arquivo = not k.startswith("rodada:") and t < hora - FOLGA_NS and k not in ids
+            if agora - t > PEDIDO_NS or sem_arquivo:
+                del self.pedidos[k]
+        esperas = self._esperas()
+        some = lambda s: agora - s.ultimo > SOME_NS and not self._aberta(s, agora)  # noqa: E731
+        for k in [k for k, s in self.sessoes.items() if some(s) and not self._presa(s, esperas)]:
             del self.sessoes[k]
         for s in self.sessoes.values():
+            for k in [k for k, x in s.subs.items() if some(x)]:
+                del s.subs[k]
             while s.chamadas and agora - s.chamadas[0][0] > GUARDA_NS:
                 s.chamadas.popleft()
         while self.vistos and agora - next(iter(self.vistos.values())) > SOME_NS + FUTURO_NS:
@@ -393,11 +492,7 @@ class Vivo:
         for h in [h for h, t in self.maquinas.items() if agora - t > MAQUINA_NS]:
             del self.maquinas[h]
             self.batimentos.pop(h, None)
-        for k, (t, host, _) in list(self.pedidos.items()):
-            hora, ids = self.listas.get(host, (0, ()))
-            sem_arquivo = not k.startswith("rodada:") and t < hora - FOLGA_NS and k not in ids
-            if agora - t > PEDIDO_NS or sem_arquivo:
-                del self.pedidos[k]
+        return esperas
 
     @staticmethod
     def _aberta(s, agora):
@@ -440,11 +535,7 @@ class Vivo:
 
     def _publica(self, agora):
         """Compara o estado de agora com o que os clientes têm e manda só o que mudou."""
-        self._limpa(agora)
-        esperas = {}
-        for t, _, dona in self.pedidos.values():
-            if dona:
-                esperas[dona] = min(t, esperas.get(dona, t))
+        esperas = self._limpa(agora)
         novo = {("sessao", s.id): self._publico(s, agora, esperas) for s in self.sessoes.values()}
         novo.update({("maquina", h): self._maquina(h, agora) for h in self.maquinas})
         antes, self.publicado = self.publicado, novo
@@ -453,6 +544,8 @@ class Vivo:
                 self._fato(tipo, **{tipo: self._com_hora(v) if tipo == "maquina" else v})
         for tipo, k in antes.keys() - novo.keys():
             self._fato("saiu", de=tipo, id=k)
+        nos, ligas = grafo_mod.calcula(self, {k: v for (tipo, k), v in novo.items() if tipo == "sessao"}, agora)
+        self.grafo.atualiza(nos, ligas, agora, self._fato, lambda: self.ordem + 1)
         for c in self.clientes:
             c.acorda()
 
@@ -471,7 +564,8 @@ class Vivo:
             por = lambda tipo: [v for (t, _), v in sorted(self.publicado.items()) if t == tipo]  # noqa: E731
             return {"ordem": self.ordem, "agora": iso(agora), "maquinas": [self._com_hora(m) for m in por("maquina")], 
                     "sessoes": sorted(por("sessao"), key=lambda s: (s["abriu"], s["id"])), "ultima_sessao": iso(self.ultima) if self.ultima else None,
-                    "chamadas": [c for _, c in self.chamadas], "acoes": [a for _, a in self.acoes]}
+                    "chamadas": [c for _, c in self.chamadas], "acoes": [a for _, a in self.acoes],
+                    "grafo": self.grafo.foto()}
 
     def batida(self):
         with self.trava:
@@ -533,6 +627,25 @@ class Vivo:
                 if _nome(h) and t <= agora + FUTURO_NS:
                     self.maquinas[h] = max(self.maquinas.get(h, 0), min(t, agora))
             self.aplica("logs", linhas)
+        self._aquece_presas(store, agora)
+
+    def _aquece_presas(self, store, agora):
+        """Quem espera o Bardi há mais de 15 minutos também volta: os últimos fatos de cada sessão com pedido aberto."""
+        with self.trava:
+            donas = sorted({p[2] for p in self.pedidos.values() if p[2]})
+        if not donas:
+            return
+        cols = "dedupe_key, time_unix_nano, host_name, session_id, oute_task_id, oute_swarm_round, oute_repo, event_name, attributes, resource_attributes"
+        nomes, marcas = tuple(_EVENTOS), ",".join("?" * len(donas))
+        sql = (f"SELECT {cols} FROM logs WHERE time_unix_nano >= ? AND session_id IS NOT NULL AND event_name IN ({','.join('?' * len(nomes))}) "
+               f"AND (session_id IN ({marcas}) OR oute_task_id IN ({marcas}) OR (oute_swarm_round IN ({marcas}) "
+               "AND json_extract_string(resource_attributes, '$.\"oute.swarm.session\"') IS NULL)) "
+               "QUALIFY row_number() OVER (PARTITION BY session_id ORDER BY time_unix_nano DESC) <= 50")
+        linhas = store.read_free(lambda con: con.execute(sql, [agora - PEDIDO_NS, *nomes, *donas, *donas, *donas]).fetchall(), "pulso")
+        linhas = [dict(zip(cols.split(", "), x)) for x in linhas]
+        for r in linhas:
+            r["_attrs"], r["_res"] = json.loads(r.pop("attributes") or "{}"), json.loads(r.pop("resource_attributes") or "{}")
+        self.aplica("logs", linhas)
 
     def reconta(self, store):
         """O total de tokens das sessões novas ou com chamada atrasada, lido do DuckDB até o corte."""

@@ -2,6 +2,19 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
+## 1.7.0 (30/12/2026)
+
+O canal ao vivo passa a levar o **grafo** do Pulso: quem executa o quê, de onde veio e o que espera por você. É a base da vista em grafo, que vem na próxima versão: nesta, nenhuma tela muda.
+
+- Os nós são agente, issue, execução, PR e pedido. As ligações saem só do que os eventos dizem, e cada uma avisa se foi declarada ou deduzida.
+- Subagente aparece como execução própria, ligada a quem o abriu. Precisa do Claude Code 2.1.310 ou mais novo.
+- Quem espera por você não some mais da lista por ficar em silêncio, nem quando o serviço reinicia.
+- `GET /v1/pulso` ganha `grafo`, com `nodes` e `edges`. No canal entram `node.upsert`, `node.patch`, `node.remove`, `edge.upsert`, `edge.remove` e `metric`.
+- Tokens, custo e duração saem no máximo uma vez por segundo para cada execução.
+- Ainda não aparecem: título e estado da issue, commit do PR e bloqueios. Pedido só se liga à sessão quando o oute-kit disser de qual ela veio.
+
+**No servidor:** ainda não instalada.
+
 ## 1.6.0 (30/12/2026)
 
 A página **Pulso** entra no menu: o que cada agente está fazendo agora, sem recarregar.

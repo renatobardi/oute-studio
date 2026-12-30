@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Ensaia a troca do studio no servidor com uma cópia do banco de verdade, sem encostar no studio que está no ar.
+# Do MacBook, sem instalar nada lá (docs/troca.md):  ssh oute-server bash -s < admin/ensaiar-troca
+#   1. baixa a cópia mais nova do bucket para um volume só do ensaio
+#   2. sobe o studio novo e um SurrealDB vazio numa rede fechada, sem porta e sem saída para a internet
+#   3. mede o tempo de abrir e de cada tela, grava uma leitura de máquina e confere que nenhuma tabela perdeu linha
+#   4. abre o mesmo banco com a versão que está no ar: é a prova da volta
+# No fim apaga só o que ele criou: os containers, a rede e o volume com `studio-ensaio-` no nome. Do bucket, só lê.
+# Uso: ensaiar-troca [versão]   (sem ela, a 1.1.0)
+set -euo pipefail
+
+principal() {
+  local versao="${1:-1.1.0}" repo=ghcr.io/renatobardi/oute-studio
+  local surreal="surrealdb/surrealdb:v3.3.0@sha256:681c6c22c287421b5c7d99e0fde79b6e0d32c36c1ddeaab2762a1661cb04cd20"
+  local env_file="${OUTE_HOME:-$HOME/.oute}/agent.env" bucket img antiga lista nome bytes livre memoria t0 falhas=0 rc
+  local py=/opt/agent-studio/venv/bin/python dados=/data/agent-studio
+  ID="studio-ensaio-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"; TMP="$(mktemp -d)"
+  trap limpa EXIT
+  die() { echo "ensaio: $*" >&2; exit 1; }
+  for c in docker rclone; do command -v "$c" >/dev/null || die "precisa de '$c' nesta máquina"; done
+  [[ "$versao" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "versão fora do formato: $versao"
+  # shellcheck disable=SC1090
+  if [[ -s "$env_file" ]]; then . "$env_file"; fi
+  [[ -n "${OCI_S3_ACCESS_KEY:-}" ]] || die "a credencial do bucket não está em $env_file"
+  export RCLONE_CONFIG=/dev/null RCLONE_CONFIG_OCI_TYPE=s3 RCLONE_CONFIG_OCI_PROVIDER=Other RCLONE_CONFIG_OCI_FORCE_PATH_STYLE=true \
+    RCLONE_CONFIG_OCI_NO_CHECK_BUCKET=true RCLONE_CONFIG_OCI_ACCESS_KEY_ID="$OCI_S3_ACCESS_KEY" RCLONE_CONFIG_OCI_ENDPOINT="${OCI_S3_ENDPOINT:-}" \
+    RCLONE_CONFIG_OCI_REGION="${OCI_S3_REGION:-}" RCLONE_CONFIG_OCI_SECRET_ACCESS_KEY="${OCI_S3_SECRET_KEY:-}"
+  bucket="oci:${OUTE_STUDIO_BACKUP_BUCKET:-${OUTE_OBSERVABILITY_BUCKET:-oute-observability}}/backups/agent-studio"
+
+  img="${ENSAIO_IMAGEM:-$repo:$versao}"
+  if ! docker image inspect "$img" >/dev/null 2>&1; then
+    [[ -n "${GHCR_TOKEN:-}" ]] || die "GHCR_TOKEN não está em $env_file"
+    echo "baixando a imagem $versao..."
+    # o login fica numa pasta temporária: não mexe no do servidor
+    printf '%s' "$GHCR_TOKEN" | DOCKER_CONFIG="$TMP" docker login ghcr.io -u "${GHCR_USER:-renatobardi}" --password-stdin >/dev/null 2>&1 || die "o login no ghcr falhou"
+    DOCKER_CONFIG="$TMP" docker pull -q "$img" >/dev/null </dev/null || die "não baixei $img"
+  fi
+  antiga="$(docker inspect -f '{{.Image}}' oute-agent-studio 2>/dev/null </dev/null || true)"
+
+  lista="$(rclone lsf --files-only --format ps --separator ';' "$bucket" </dev/null)" || die "não listei as cópias do bucket"
+  # a mais nova pela data do nome
+  nome="$(sed -nE 's/^(.*-([0-9]{8}T[0-9]{6}Z)\.duckdb);([0-9]+)$/\2 \1 \3/p' <<<"$lista" | LC_ALL=C sort | tail -n 1)"
+  [[ -n "$nome" ]] || die "não há cópia do banco no bucket"
+  bytes="${nome##* }"; nome="${nome#* }"; nome="${nome% *}"
+  echo "cópia: $nome ($((bytes / 1048576)) MB)"
+  livre="$(df -Pk "$(docker info -f '{{.DockerRootDir}}' </dev/null)" 2>/dev/null | awk 'NR == 2 { print $4 }')" || livre=""
+  if [[ -n "$livre" ]]; then (( livre / 1024 > bytes / 1048576 * 2 + 2048 )) || die "pouco disco livre: $((livre / 1024)) MB"; fi
+  memoria="$(awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null || true)"
+  if [[ -n "$memoria" ]]; then (( memoria > 7168 )) || die "pouca memória livre para ensaiar sem risco ao que está no ar: $memoria MB (preciso de 7168)"; fi
+
+  docker volume create "$ID" >/dev/null; docker network create --internal "$ID" >/dev/null
+  t0=$SECONDS
+  rclone cat "$bucket/$nome" </dev/null | docker run --rm -i --network none --name "$ID-copia" -v "$ID:$dados" --entrypoint /bin/sh "$img" \
+    -c "cat > $dados/agent-studio.duckdb" || die "a cópia não chegou inteira"
+  echo "baixada em $((SECONDS - t0)) s"
+
+  conta() {   # linhas de cada tabela, com o studio parado
+    docker run --rm -i --network none --name "$ID-conta" -v "$ID:$dados" --entrypoint "$py" "$img" - <<'P'
+import duckdb
+con = duckdb.connect("/data/agent-studio/agent-studio.duckdb", read_only=True)
+for (t,) in con.execute("SELECT table_name FROM duckdb_tables() WHERE NOT internal ORDER BY 1").fetchall():
+    print(t, con.execute(f'SELECT count(*) FROM "{t}"').fetchone()[0])
+P
+  }
+  conta >"$TMP/antes" || die "a cópia não abre como banco"
+
+  # credenciais sorteadas, só deste ensaio; vão pelo ambiente, nunca em argumento
+  AGENT_STUDIO_INGEST_TOKEN="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"; AGENT_STUDIO_READ_TOKEN="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  SURREAL_PASS="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"; AGENT_STUDIO_SURREAL_PASS="$SURREAL_PASS"
+  export AGENT_STUDIO_INGEST_TOKEN AGENT_STUDIO_READ_TOKEN SURREAL_PASS AGENT_STUDIO_SURREAL_PASS
+  docker run -d --name "$ID-estado" --network "$ID" --memory 1g --cpus 1 -e SURREAL_USER=root -e SURREAL_PASS "$surreal" \
+    start --no-banner --log warn --bind 0.0.0.0:8000 memory >/dev/null 2>"$TMP/erro" </dev/null || { cat "$TMP/erro" >&2; die "o SurrealDB não subiu"; }
+  local ambiente=(--network "$ID" --memory "${ENSAIO_MEM:-6g}" --cpus 2 --user 10001:10001 -v "$ID:$dados" -e AGENT_STUDIO_INGEST_TOKEN -e AGENT_STUDIO_READ_TOKEN
+    -e AGENT_STUDIO_SURREAL_PASS -e "AGENT_STUDIO_SURREAL_URL=http://$ID-estado:8000" -e "AGENT_STUDIO_DB=$dados/agent-studio.duckdb"
+    -e AGENT_STUDIO_PORT=8430 -e PYTHONPATH=/opt/agent-studio/app -e AGENT_STUDIO_PRICE_CHECK=0)
+
+  sobe() {   # <nome do container> <imagem>: sobe e diz em quantos segundos respondeu
+    local inicio=$SECONDS
+    docker run -d --name "$1" "${ambiente[@]}" --entrypoint "$py" "$2" -m agent_studio >/dev/null </dev/null || return 1
+    while (( SECONDS - inicio < 600 )); do
+      if docker exec "$1" "$py" -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8430/healthz', timeout=3)" >/dev/null 2>&1 </dev/null; then
+        echo "abriu em $((SECONDS - inicio)) s"; return 0
+      fi
+      [[ "$(docker inspect -f '{{.State.Running}}' "$1" </dev/null)" == true ]] || return 1
+      sleep 1
+    done
+    return 1
+  }
+
+  echo "== studio novo ($versao)"
+  sobe "$ID-novo" "$img" || { docker logs --tail 5 "$ID-novo" 2>&1 | cut -c1-200; die "o studio novo não abriu o banco"; }
+  docker exec -i "$ID-novo" "$py" - <<'P' || falhas=1
+import json, os, sys, time, urllib.request as u
+base, ruim = "http://127.0.0.1:8430", 0
+def pede(caminho, token, corpo=None):
+    r = u.Request(base + caminho, data=corpo, headers={"Authorization": f"Bearer {os.environ[token]}", "Content-Type": "application/json"})
+    t = time.time()
+    try:
+        with u.urlopen(r, timeout=60) as resp:
+            resp.read(); return resp.status, time.time() - t
+    except u.HTTPError as e:
+        return e.code, time.time() - t
+    except OSError as e:
+        return type(e).__name__, time.time() - t
+agora = time.time_ns()
+recurso = [{"key": k, "value": {"stringValue": v}} for k, v in (("service.name", "oute-maquina"), ("host.name", "ensaio"))]
+leitura = {"resourceMetrics": [{"resource": {"attributes": recurso}, "scopeMetrics": [{"metrics": [
+    {"name": "system.uptime", "gauge": {"dataPoints": [{"timeUnixNano": str(agora), "asDouble": 1.0}]}}]}]}]}
+s, t = pede("/v1/metrics", "AGENT_STUDIO_INGEST_TOKEN", json.dumps(leitura).encode())
+print(f"{'ok   ' if s == 200 else 'FALTA'}  grava a leitura de uma máquina: {s} em {t:.1f} s"); ruim |= s != 200
+for tela in ("/", "/maquinas", "/maquina?id=ensaio", "/conversas", "/sessoes", "/uso?hours=720", "/rodadas"):
+    s, t = pede(tela + ("&" if "?" in tela else "?") + "full=1", "AGENT_STUDIO_READ_TOKEN")
+    print(f"{'ok   ' if s == 200 else 'FALTA'}  {tela}: {s} em {t:.1f} s"); ruim |= s != 200
+sys.exit(bool(ruim))
+P
+  docker stop -t 60 "$ID-novo" >/dev/null </dev/null
+  conta >"$TMP/depois" || die "o banco não abre depois do studio novo"
+  awk 'NR == FNR { antes[$1] = $2; next } { depois[$1] = $2 }
+       END { for (t in antes) { if (!(t in depois) || depois[t] < antes[t]) { print "FALTA  " t ": " antes[t] " linhas viraram " depois[t] + 0; ruim = 1 } else n++ }
+             if (!ruim) print "ok     nenhuma das " n " tabelas perdeu linha"; exit ruim }' "$TMP/antes" "$TMP/depois" || falhas=1
+  if grep -qx 'machine_samples 1' "$TMP/depois"; then echo "ok     a leitura da máquina está na tabela dela"; else echo "FALTA  a leitura da máquina"; falhas=1; fi
+  grep -E '^(logs|spans|metrics) ' "$TMP/depois" | sed 's/^/       /'
+
+  if [[ -n "$antiga" ]]; then
+    echo "== volta: a versão que está no ar abre o banco que o novo gravou"
+    rc=0; sobe "$ID-velho" "$antiga" || rc=1
+    if [[ $rc == 0 ]]; then echo "ok     a volta funciona"; else docker logs --tail 5 "$ID-velho" 2>&1 | cut -c1-200; echo "FALTA  a versão antiga não abriu"; falhas=1; fi
+  else
+    echo "nota: não achei o container oute-agent-studio aqui; a volta não foi ensaiada"
+  fi
+  if [[ $falhas == 0 ]]; then echo "Ensaio completo: pode trocar."; else echo "Algo falhou: não troque. Mande esta saída."; fi
+  return "$falhas"
+}
+
+limpa() {
+  docker rm -f "$ID-novo" "$ID-velho" "$ID-estado" "$ID-copia" "$ID-conta" >/dev/null 2>&1 </dev/null || true
+  docker network rm "$ID" >/dev/null 2>&1 </dev/null || true
+  docker volume rm "$ID" >/dev/null 2>&1 </dev/null || true
+  rm -rf "${TMP:?}"
+}
+principal "$@"

@@ -25,6 +25,11 @@ check "sem login: vai para a entrada" test "$(hdr location "$STUDIO_URL/pulso")"
 check "o item do menu está ativo" grep -q 'href="/pulso" aria-current="page"' "$TMP/p.html"
 check "sem sessão, a página diz" grep -q "Nenhum agente trabalhando agora\." "$TMP/p.html"
 check "sem script nem estilo embutidos" bash -c '! grep -qiE "<script(>| [^>]*>)[^<]|<style|[ \"]style=|[ \"]on[a-z]+=\"" "$1"' _ "$TMP/p.html"
+for f in studio.css pulso.js pulso_grafo.js; do
+  check "$f: o endereço leva a marca do conteúdo" grep -qF "\"/static/$f?v=$(sha256sum "$ROOT/docker/agent-studio/agent_studio/static/$f" | cut -c1-12)\"" "$TMP/p.html"
+done
+check "arquivo de /static: o navegador confere a cada página" test "$(hdr cache-control "$STUDIO_URL/static/studio.css")" = "no-cache"
+check "e, se não mudou, não baixa de novo" test "$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $(hdr etag "$STUDIO_URL/static/studio.css")" "$STUDIO_URL/static/studio.css")" = 304
 JS="$ROOT/docker/agent-studio/agent_studio/static/pulso.js"
 check "os scripts só escrevem texto" bash -c '! grep -qE "innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|https?://" <(sed "s#http://www.w3.org/2000/svg##" "$1" "$2")' _ "$JS" "${JS%.js}_grafo.js"
 

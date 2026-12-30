@@ -96,7 +96,7 @@ def calcula(vivo, publicas, agora):
         i, pergunta = f"gate:{k}", k.startswith("rodada:")
         nos[i] = _no(i, "gate", "waiting", "Pergunta da rodada" if pergunta else "Pedido", "declared",
                      {"type": "question" if pergunta else "request", "host": host, "since": iso(t)})
-        for s in vivo.sessoes.values() if dona else ():
+        for s in vivo.sessoes.values() if dona and vivo.segura(k, agora) else ():
             if como := vivo.espera_de(s, dona):
                 liga("ASKS", f"run:{s.id}", i, como, t)
     return nos, {i: e for i, e in ligas.items() if e["from"] in nos and e["to"] in nos}

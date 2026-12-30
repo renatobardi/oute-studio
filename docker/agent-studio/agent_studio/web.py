@@ -19,6 +19,7 @@ de front-end e sem CDN. Só leitura.
 - Preços (#340): `/precos` mostra o `prices.view` (o mesmo do `GET /v1/prices`): vigente e histórico por modelo. Nenhuma
   ação: trocar preço é da conferência diária e do `fixed` do `config.toml`; aqui não há botão nem rota para isso.
 """
+import hashlib
 import logging
 import os
 import re
@@ -138,6 +139,21 @@ def _ago(iso):
     return "—" if age is None else _dur(age * 1_000_000_000)
 
 
+class _Estaticos(StaticFiles):
+    """O navegador pergunta sempre se o arquivo mudou (304, sem corpo, se não mudou). Sem isto ele adivinha a validade pela data do
+    arquivo, e uma versão nova do studio abre com o estilo da anterior."""
+    def file_response(self, *args, **kw):
+        r = super().file_response(*args, **kw)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+
+def _versionado(nome):
+    """O endereço do arquivo de /static com a marca do conteúdo: conteúdo novo, endereço novo. Vence também a cópia guardada antes do `no-cache`."""
+    with open(os.path.join(HERE, "static", nome), "rb") as f:
+        return f"/static/{nome}?v={hashlib.sha256(f.read()).hexdigest()[:12]}"
+
+
 def _env(zone=tz_mod.UTC):
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(os.path.join(HERE, "templates")), autoescape=True,
                              undefined=jinja2.StrictUndefined, trim_blocks=True, lstrip_blocks=True)
@@ -145,6 +161,7 @@ def _env(zone=tz_mod.UTC):
                        alert_title=alert_text.title, nome=names_mod.friendly, price_alert=lambda a: str(a.get("type", "")).startswith("price_"), alert_value=alert_text.text, proposal_path=prop_mod.page_path)
     env.tests["safe_cmd_id"] = lambda v: isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", v) is not None  # id que cabe num comando sem aspas
     env.globals["fragment"] = loading_mod.render_fragment(None, [])
+    env.globals["estatico"] = {n: _versionado(n) for n in ("studio.css", "pulso.js", "pulso_grafo.js")}
     env.globals["loading_target"] = None
     env.globals["loading_shell"] = False
     env.globals["custo"] = "lista"  # o padrão de quem renderiza sem a escolha (#531); `page()` põe a da URL
@@ -235,7 +252,7 @@ def mount(app, store, auth, config, tel, window, surreal=None):
     env.globals["machine"] = ""
     views = loading_mod.Views()
     screens = {}
-    app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
+    app.mount("/static", _Estaticos(directory=os.path.join(HERE, "static")), name="static")
 
     def screen_window(q):
         """Janela da tela: a do `/v1/usage` (`window`) mais `de`/`ate`, o intervalo no fuso da tela (#527), e o teto de

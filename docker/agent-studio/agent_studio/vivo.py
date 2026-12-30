@@ -51,6 +51,7 @@ CHAMADA_NS = 300 * SEC       # chamadas e ações que a foto leva
 CONTA_NS = 7 * 86400 * SEC   # até onde a contagem de tokens volta: sem limite, ela leria o histórico inteiro do disco
 MAQUINA_NS = 86400 * SEC     # máquina sem dado há mais que isto sai da lista
 PEDIDO_NS = 7 * 86400 * SEC  # pedido sem decisão há mais que isto deixa de contar
+PERGUNTA_NS = 86400 * SEC    # pergunta da rodada mais velha que isto não segura mais a coordenadora: segue à vista, solta
 FOLGA_NS = 60 * SEC          # a lista da outbox só derruba o pedido mais velho que ela por esta folga (a regra do proposals.py)
 FUTURO_NS = 300 * SEC        # hora à frente do studio além disto: relógio errado, o fato é ignorado
 BATIMENTO_NS = 60 * SEC      # a janela do `bpm`: respostas e ferramentas que terminaram no último minuto
@@ -216,7 +217,7 @@ class Vivo:
         s = self.sessoes.get(sid)
         if ev:
             self.ultima = max(self.ultima, t)
-        if agora - t > SOME_NS and not self._de_quem_espera(r):
+        if agora - t > SOME_NS and not self._de_quem_espera(r, agora):
             # atrasado: não cria sessão nem muda estado; se é uma chamada de sessão viva, o total dela é contado de novo
             if s and ev == CHAMADA:
                 s.suja = True
@@ -229,7 +230,7 @@ class Vivo:
             return
         if s is None:
             if len(self.sessoes) >= MAX_SESSOES:
-                esperas = self._esperas()
+                esperas = self._esperas(agora)
                 del self.sessoes[min(self.sessoes.values(), key=lambda x: (self._presa(x, esperas), x.ultimo)).id]
             s = self.sessoes[sid] = Sessao(sid)
         self._origem(s, t, r, res)
@@ -442,11 +443,18 @@ class Vivo:
             del self.pedidos[chave]
 
     # ------------------------------------------------ cálculo
-    def _esperas(self):
+    def segura(self, k, agora):
+        """O pedido ainda prende quem o fez? A pergunta velha não: a rodada seguiu sem a resposta, e a ligação com ela é deduzida."""
+        return not k.startswith("rodada:") or agora - self.pedidos[k][0] <= PERGUNTA_NS
+
+    def _donas(self, agora):
+        return {p[2] for k, p in self.pedidos.items() if p[2] and self.segura(k, agora)}
+
+    def _esperas(self, agora):
         """Quem tem pedido sem decisão -> a hora do mais velho."""
         esperas = {}
-        for t, _, dona in self.pedidos.values():
-            if dona:
+        for k, (t, _, dona) in self.pedidos.items():
+            if dona and self.segura(k, agora):
                 esperas[dona] = min(t, esperas.get(dona, t))
         return esperas
 
@@ -464,8 +472,8 @@ class Vivo:
         t = self.removidas.get(s.tarefa, (0,))[0] if s.tarefa else 0
         return t if t >= s.ultimo else 0
 
-    def _de_quem_espera(self, r):
-        donas = {p[2] for p in self.pedidos.values() if p[2]}
+    def _de_quem_espera(self, r, agora):
+        donas = self._donas(agora)
         sem_nome = not r["_res"].get("oute.swarm.session")
         return bool(donas & {r.get("session_id"), r.get("oute_task_id"), r.get("oute_swarm_round") if sem_nome else None})
 
@@ -475,7 +483,7 @@ class Vivo:
             sem_arquivo = not k.startswith("rodada:") and t < hora - FOLGA_NS and k not in ids
             if agora - t > PEDIDO_NS or sem_arquivo:
                 del self.pedidos[k]
-        esperas = self._esperas()
+        esperas = self._esperas(agora)
         some = lambda s: agora - s.ultimo > SOME_NS and not self._aberta(s, agora)  # noqa: E731
         for k in [k for k, s in self.sessoes.items() if some(s) and not self._presa(s, esperas)]:
             del self.sessoes[k]
@@ -632,7 +640,7 @@ class Vivo:
     def _aquece_presas(self, store, agora):
         """Quem espera o Bardi há mais de 15 minutos também volta: os últimos fatos de cada sessão com pedido aberto."""
         with self.trava:
-            donas = sorted({p[2] for p in self.pedidos.values() if p[2]})
+            donas = sorted(self._donas(agora))
         if not donas:
             return
         cols = "dedupe_key, time_unix_nano, host_name, session_id, oute_task_id, oute_swarm_round, oute_repo, event_name, attributes, resource_attributes"

@@ -4,7 +4,7 @@
 {# O que cada sessão faz agora (oute-studio#4). A lista vem pronta do servidor; o /static/pulso.js a refaz com o canal
    `/pulso/eventos`, e o /static/pulso_grafo.js desenha a vista em grafo (#18), que abre por padrão. Sem script fica a lista. Todo texto que muda entra pelo script com `textContent`. #}
 {% block title %}Pulso · Agent Studio{% endblock %}
-{% block head %}<script src="/static/pulso_grafo.js" defer></script><script src="/static/pulso.js" defer></script>{% endblock %}
+{% block head %}<script src="{{ estatico["pulso_grafo.js"] }}" defer></script><script src="{{ estatico["pulso.js"] }}" defer></script>{% endblock %}
 {% set ESTADOS = {"ferramenta": "Usando ferramenta", "esperando": "Esperando você", "erro": "Deu erro", "pensando": "Pensando", "quieta": "Quieta"} %}
 {% macro numero(id, rotulo, unidade) %}<div class="tile"><span class="tile-rotulo">{{ rotulo }}</span><strong class="tile-valor" id="{{ id }}">—</strong><span class="fino">{{ unidade }}</span></div>{% endmacro %}
 {% block main %}

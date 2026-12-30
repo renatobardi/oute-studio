@@ -23,7 +23,7 @@ def pending(con, at_ns, cfg, limit=LIMIT):
                arg_max(body, time_unix_nano) FILTER (WHERE event_name = ?) AS question,
                max(time_unix_nano) FILTER (WHERE event_name = ?) AS answered_t,
                max(time_unix_nano) FILTER (WHERE event_name = ?) AS closed_t
-        FROM logs
+        FROM oute_events
         WHERE event_name IN (?, ?, ?) AND oute_swarm_round IS NOT NULL AND time_unix_nano <= ?
         GROUP BY host_name, oute_instance, oute_swarm_round
         HAVING asked_t >= ? AND asked_t >= coalesce(answered_t, 0) AND closed_t IS NULL

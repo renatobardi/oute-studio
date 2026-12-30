@@ -84,7 +84,7 @@ _SESSION_INFO = (
     "CASE WHEN count(*) FILTER (WHERE json_extract_string(attributes, '$.\"oute.swarm.session\"') IS NOT NULL) > 0 "
     "THEN 'worker' WHEN count(oute_swarm_round) > 0 THEN 'dispatcher' ELSE 'standalone' END AS role, "
     "arg_min(phase, time_unix_nano) FILTER (WHERE regexp_full_match(phase, '[a-z]{2,16}')) AS phase "
-    "FROM (SELECT *, json_extract_string(attributes, '$.\"oute.task.phase\"') AS phase FROM logs "
+    "FROM (SELECT *, json_extract_string(attributes, '$.\"oute.task.phase\"') AS phase FROM oute_events "
     "WHERE event_name IN ('oute.task.opened', 'oute.task.reopened') AND oute_task_id IS NOT NULL) GROUP BY oute_task_id)")
 # sem evento da sessão: o papel sai do resource da própria chamada
 # o revisor das etapas (#751) é a chamada do `claude -p` que o `oute-swarm step review` roda com `oute.swarm.step` no resource, numa rodada
@@ -363,7 +363,8 @@ def regroup(fine, fine_keys, keys):
     do DuckDB serve vários cortes (#504: cada `aggregate` refazia a junção com os logs de custo). Sem p95."""
     idx = [fine_keys.index(k) for k in keys]
     out = {} if keys else {(): _empty()}
-    for key, a in fine.items():
+    # em ordem: a dos grupos do DuckDB varia, e somar custo em outra ordem muda a última casa (e o desempate das listas)
+    for key, a in _sorted(fine):
         merge(out.setdefault(tuple(key[i] for i in idx), _empty()), a)
     return out
 
@@ -430,7 +431,7 @@ def usage(con, from_ns, to_ns, prices, tz=tz_mod.UTC, repo=None, paid=False, sub
     `codex`; `null` = chamada sem assinatura, como a do ai-memory): cada uma soma o mesmo que `totals`. `repo` (#528): só a tela `/uso` o
     usa; o `GET /v1/usage` não tem esse parâmetro."""
     from . import medicao  # aqui dentro: o `medicao` usa o `usage` (agrega e renderiza), e o import circular não fecha no topo
-    fine_keys = ("day", "host", "agent", "model", "role", "phase", "subscription")
+    fine_keys = ("day", "host", "agent", "model", "role", "phase", "subscription", "session", "conversation")
     alloc = paid_alloc(con, from_ns, to_ns, prices, tz) if paid else None
     fine = aggregate(con, from_ns, to_ns, prices, fine_keys, tz, p95=False, repo=repo, paid=paid, sub=sub, alloc=alloc)  # a junção com os logs de custo roda uma vez só (#504)
 
@@ -459,8 +460,8 @@ def usage(con, from_ns, to_ns, prices, tz=tz_mod.UTC, repo=None, paid=False, sub
         "by_role_model": [render(k, a, ("role", "model")) for k, a in _sorted(by_role_model)],
         "by_role_phase": [render(k, a, ("role", "phase")) for k, a in _sorted(by_role_phase)],
         # as sessões e as conversas mais caras da janela, com o contexto por chamada (#751, `medicao.py`)
-        "top_sessions": medicao.top(con, "session", from_ns, to_ns, prices, tz, repo, paid, sub, alloc),
-        "top_conversations": medicao.top(con, "conversation", from_ns, to_ns, prices, tz, repo, paid, sub, alloc),
+        "top_sessions": medicao.top(con, "session", from_ns, to_ns, regroup(fine, fine_keys, ("session",)), repo, sub),
+        "top_conversations": medicao.top(con, "conversation", from_ns, to_ns, regroup(fine, fine_keys, ("conversation",)), repo, sub),
     }
     if alloc is not None:
         # os dias com plano e sem uso (#748), já somados no total; sem filtro de repositório ficam de fora, como no `aggregate`

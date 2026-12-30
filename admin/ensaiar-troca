@@ -3,14 +3,14 @@
 # Do MacBook, sem instalar nada lá (docs/troca.md):  ssh oute-server bash -s < admin/ensaiar-troca
 #   1. baixa a cópia mais nova do bucket para um volume só do ensaio
 #   2. sobe o studio novo e um SurrealDB vazio numa rede fechada, sem porta e sem saída para a internet
-#   3. mede o tempo de abrir e de cada tela, grava uma leitura de máquina e confere que nenhuma tabela perdeu linha
+#   3. mede o tempo de abrir e de cada tela (até 10 s na primeira vez e 5 s na segunda), grava uma leitura de máquina e confere que nenhuma tabela perdeu linha
 #   4. abre o mesmo banco com a versão que está no ar: é a prova da volta
 # No fim apaga só o que ele criou: os containers, a rede e o volume com `studio-ensaio-` no nome. Do bucket, só lê.
-# Uso: ensaiar-troca [versão]   (sem ela, a 1.1.0)
+# Uso: ensaiar-troca [versão]   (sem ela, a 1.1.1)
 set -euo pipefail
 
 principal() {
-  local versao="${1:-1.1.0}" repo=ghcr.io/renatobardi/oute-studio
+  local versao="${1:-1.1.1}" repo=ghcr.io/renatobardi/oute-studio
   local surreal="surrealdb/surrealdb:v3.3.0@sha256:681c6c22c287421b5c7d99e0fde79b6e0d32c36c1ddeaab2762a1661cb04cd20"
   local env_file="${OUTE_HOME:-$HOME/.oute}/agent.env" bucket img antiga lista nome bytes livre memoria t0 falhas=0 rc
   local py=/opt/agent-studio/venv/bin/python dados=/data/agent-studio
@@ -72,7 +72,8 @@ P
     start --no-banner --log warn --bind 0.0.0.0:8000 memory >/dev/null 2>"$TMP/erro" </dev/null || { cat "$TMP/erro" >&2; die "o SurrealDB não subiu"; }
   local ambiente=(--network "$ID" --memory "${ENSAIO_MEM:-6g}" --cpus 2 --user 10001:10001 -v "$ID:$dados" -e AGENT_STUDIO_INGEST_TOKEN -e AGENT_STUDIO_READ_TOKEN
     -e AGENT_STUDIO_SURREAL_PASS -e "AGENT_STUDIO_SURREAL_URL=http://$ID-estado:8000" -e "AGENT_STUDIO_DB=$dados/agent-studio.duckdb"
-    -e AGENT_STUDIO_PORT=8430 -e PYTHONPATH=/opt/agent-studio/app -e AGENT_STUDIO_PRICE_CHECK=0)
+    -e AGENT_STUDIO_PORT=8430 -e PYTHONPATH=/opt/agent-studio/app -e AGENT_STUDIO_PRICE_CHECK=0
+    -e AGENT_STUDIO_PHASE_TTL_S=30 -e AGENT_STUDIO_READ_TTL_S=5 -e ENSAIO_TETO)
 
   sobe() {   # <nome do container> <imagem>: sobe e diz em quantos segundos respondeu
     local inicio=$SECONDS
@@ -92,6 +93,8 @@ P
   docker exec -i "$ID-novo" "$py" - <<'P' || falhas=1
 import json, os, sys, time, urllib.request as u
 base, ruim = "http://127.0.0.1:8430", 0
+# segundos por tela: na primeira vez, lendo do disco, e na segunda
+tetos = [float(x) for x in (os.environ.get("ENSAIO_TETO") or "10 5").split()]
 def pede(caminho, token, corpo=None):
     r = u.Request(base + caminho, data=corpo, headers={"Authorization": f"Bearer {os.environ[token]}", "Content-Type": "application/json"})
     t = time.time()
@@ -109,8 +112,11 @@ leitura = {"resourceMetrics": [{"resource": {"attributes": recurso}, "scopeMetri
 s, t = pede("/v1/metrics", "AGENT_STUDIO_INGEST_TOKEN", json.dumps(leitura).encode())
 print(f"{'ok   ' if s == 200 else 'FALTA'}  grava a leitura de uma máquina: {s} em {t:.1f} s"); ruim |= s != 200
 for tela in ("/", "/maquinas", "/maquina?id=ensaio", "/conversas", "/sessoes", "/uso?hours=720", "/rodadas"):
-    s, t = pede(tela + ("&" if "?" in tela else "?") + "full=1", "AGENT_STUDIO_READ_TOKEN")
-    print(f"{'ok   ' if s == 200 else 'FALTA'}  {tela}: {s} em {t:.1f} s"); ruim |= s != 200
+    vezes = [pede(tela + ("&" if "?" in tela else "?") + "full=1", "AGENT_STUDIO_READ_TOKEN") for _ in tetos]
+    lenta = any(t > teto for (_, t), teto in zip(vezes, tetos))
+    falha = lenta or any(s != 200 for s, _ in vezes)
+    print(f"{'FALTA' if falha else 'ok   '}  {tela}: {vezes[0][0]} em {vezes[0][1]:.1f} s, de novo {vezes[1][0]} em {vezes[1][1]:.1f} s"
+          + (f" (passou do teto de {tetos[0]:g} e {tetos[1]:g} s)" if lenta else "")); ruim |= falha
 sys.exit(bool(ruim))
 P
   docker stop -t 60 "$ID-novo" >/dev/null </dev/null

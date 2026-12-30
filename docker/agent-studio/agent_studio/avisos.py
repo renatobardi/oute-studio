@@ -88,9 +88,9 @@ def pending(con, at_ns, cfg, limit=LIMIT):
     events = alerts_mod._rows(con, """
         SELECT oute_swarm_round AS round, event_name, body, time_unix_nano AS t,
                json_extract_string(attributes, '$."oute.swarm.session"') AS slug
-        FROM logs
+        FROM oute_events
         WHERE event_name IN (?, ?, ?, ?, ?) AND oute_swarm_round IS NOT NULL AND time_unix_nano <= ? AND time_unix_nano >= ?
-          AND oute_swarm_round NOT IN (SELECT oute_swarm_round FROM logs
+          AND oute_swarm_round NOT IN (SELECT oute_swarm_round FROM oute_events
                                         WHERE event_name = ? AND oute_swarm_round IS NOT NULL AND time_unix_nano <= ?)
         ORDER BY t, event_name""", [WATCH_PR, WATCH_CI, WATCH_SESSION, WATCH_NOTICE, SESSION_CLOSED, at_ns, lo,
                                     decisions_mod.CLOSED, at_ns])

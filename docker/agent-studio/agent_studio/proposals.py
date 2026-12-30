@@ -83,7 +83,7 @@ _EVENT = f"""
            json_extract_string(attributes, '$."oute.canal.as"') AS "as",
            TRY_CAST(json_extract_string(attributes, '$."oute.canal.size"') AS BIGINT) AS size,
            json_extract_string(attributes, '$."oute.canal.sessao"') AS sessao
-    FROM logs
+    FROM oute_events
     WHERE event_name = '{PROPOSED}' AND json_extract_string(attributes, '$."oute.canal.id"') = ?
     ORDER BY time_unix_nano, dedupe_key LIMIT 1"""
 # versões diferentes do pedido: tudo o que entra no arquivo que o `oute approve` lê (script e cabeçalho)
@@ -93,7 +93,7 @@ _VERSIONS = f"""
              json_extract_string(attributes, '$."oute.canal.title"'),
              json_extract_string(attributes, '$."oute.canal.as"'),
              json_extract_string(attributes, '$."oute.canal.sessao"')
-      FROM logs
+      FROM oute_events
       WHERE event_name = '{PROPOSED}' AND json_extract_string(attributes, '$."oute.canal.id"') = ?)"""
 
 APPROVE_READ = 65536  # o `oute approve` lê no máximo isto do arquivo do pedido (`head -c` no scripts/oute)

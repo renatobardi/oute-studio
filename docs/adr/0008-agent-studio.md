@@ -411,6 +411,13 @@ O Uso e o `GET /v1/usage` passam a responder onde os tokens de cada sessão fora
 - **O menu sai da config** (`always_on_hosts` e `[machine_names]`), porque o casco da página não lê o banco. As outras máquinas aparecem em "Todas".
 - **Sem alerta novo:** a tela destaca memória ≥ 90%, swap ≥ 50% e disco ≥ 85%. Máquina fora do ar é do monitoramento. A medida conta como dado da máquina no `host_no_data`.
 
+### Eventos do Oute em tabela própria (oute-studio 1.1.1)
+- **Problema:** o papel e a fase da sessão, as rodadas e os pedidos saem de eventos `oute.*`, lidos sem limite de data. São poucos, mas espalhados: o DuckDB trazia do disco a coluna `attributes` da `logs` quase inteira. No ensaio com o banco do servidor (923 mil logs), a primeira abertura do Dashboard levou 28 s.
+- **Decisão:** `oute_events`, cópia das linhas da `logs` com `event_name` começando por `oute.`, só com as colunas que essas leituras usam. Entra na mesma transação da `logs`, que segue sendo a fonte.
+- **Na subida** (`store.sync_events`), se a contagem difere, entra o que falta: cobre o banco de antes dela e o que uma versão antiga gravou depois de uma volta. O `rebuild-state` lê a `logs`, porque pode rodar antes da primeira subida.
+- **Medido** com 1,6 milhão de spans, 923 mil logs, disco limitado a 45 MB/s e nada em memória: Dashboard de 6,9 s para 1,3 s.
+- **Regra:** consulta nova de evento `oute.*` sem janela lê a `oute_events`. O teste `agent-studio-perf` roda essas leituras sem a `logs`.
+
 ### Tela: pedidos e alertas (#208)
 - **Página do pedido (`GET /pedido?id=<oute.canal.id>`), o "ver script" do §10:** a **URL é estável por id** (o id que o `oute-propose` imprime, codificado na query) e é a que o tray (#205, #158) abre. Mostra título, como roda (`root` ou `user`), agente, host e instância, estado (`pendente` ou `decidido`), hora da proposta, tamanho e o **script inteiro** (o corpo do `oute.canal.proposed`). Se decidido: decisão (`executado` ou `recusado`), hora, rc, duração, tamanho da saída, aprovador e o sha256 do script executado. **A saída do host nunca aparece**: ela não chega ao pipeline (o `oute.canal.decided` não tem corpo, ADR-04) e a página só lê o corpo do `proposed`. Sem id = 400; pedido que nenhum dos dois bancos conhece = 404; leitura do DuckDB que falha = página 500.
 - **Lista (`GET /pedidos`):** os **pendentes** (do mais novo para o mais antigo, com a idade) e os **decididos** (do último decidido para o primeiro, pela hora da decisão), cada um com link para a página do pedido. São duas tabelas, cada uma com a sua página (regra de "Tela: tabelas com ordem, filtro e página (#529)"): a tela lê todos os pedidos de cada estado, sem teto de linhas.

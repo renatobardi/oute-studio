@@ -45,6 +45,13 @@ const issue = (n, s, repo = "exemplo") => no(`issue:${repo}/${n}`, "issue", s, {
   const g = monta([run("a", "running", "subagent", 1), run("b", "running", "subagent", 2)], [liga("SPAWNED", "run:a", "run:b"), liga("SPAWNED", "run:b", "run:a")]);
   check("subagentes em círculo não travam a página", arruma(g).pos.size === 2);
 }
+{
+  const pr = no("pr:exemplo/9", "artifact", "unknown", {repo: "exemplo", number: 9});
+  let d = arruma(monta([issue(1), pr, run(3, "running", "audit")], [liga("SPAWNED", "issue:exemplo/1", "run:3"), liga("CONSUMES", "run:3", "pr:exemplo/9"), liga("PRODUCES", "issue:exemplo/1", "pr:exemplo/9")]));
+  check("PR ligado à issue fica na faixa dela", d.faixa.get("pr:exemplo/9") === "issue:exemplo/1" && d.pos.get("pr:exemplo/9")[1] === d.pos.get("issue:exemplo/1")[1]);
+  d = arruma(monta([issue(1), issue(2), pr, run(1), run(3, "running", "audit")], [liga("SPAWNED", "issue:exemplo/2", "run:1"), liga("PRODUCES", "run:1", "pr:exemplo/9"), liga("SPAWNED", "issue:exemplo/1", "run:3"), liga("CONSUMES", "run:3", "pr:exemplo/9")]));
+  check("vale a faixa de quem escreve o PR, não a de quem o lê", d.faixa.get("pr:exemplo/9") === "issue:exemplo/2");
+}
 // ---- trava
 {
   const base = () => monta([issue(1, "waiting"), run(1, "waiting"), no("gate:x", "gate", "waiting"), issue(2, "blocked"), issue(3, "blocked"), issue(4, "failed"), run(4, "failed"), issue(5)],

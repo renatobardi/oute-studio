@@ -31,11 +31,11 @@
         <div class="grafo-seg" role="group" aria-label="Tipos à vista">{% for t, nome in (("agent", "Agentes"), ("issue", "Issues"), ("run", "Execuções"), ("artifact", "Artefatos"), ("gate", "Pedidos")) %}<button type="button" data-tipo="{{ t }}" aria-pressed="true">{{ nome }}</button>{% endfor %}</div>
         <select id="grafo-estado" aria-label="Estado"><option value="">Todos os estados</option><option value="running">Rodando</option><option value="travado">Esperando ou com erro</option><option value="done">Concluída</option></select>
         <input type="search" id="grafo-busca" placeholder="Achar issue ou PR" aria-label="Achar issue ou PR" autocomplete="off">
+        <div class="grafo-controles"><button type="button" data-zoom="1.35" aria-label="Aproximar">+</button><button type="button" data-zoom="0.74" aria-label="Afastar">−</button><button type="button" data-zoom="0">Ver tudo</button></div>
       </div>
       <div class="grafo-palco" id="grafo-palco" tabindex="-1">
         <div class="grafo-mundo" id="grafo-mundo"><div id="grafo-grupos"></div><div id="grafo-nos"></div></div>
         <p class="grafo-vazio" id="grafo-vazio" hidden>Nenhum agente trabalhando agora.</p>
-        <div class="grafo-controles grafo-fixo"><button type="button" data-zoom="1.35" aria-label="Aproximar">+</button><button type="button" data-zoom="0.74" aria-label="Afastar">−</button><button type="button" data-zoom="0">Ver tudo</button></div>
         <canvas class="grafo-mapa grafo-fixo" id="grafo-mapa" aria-hidden="true"></canvas>
       </div>
     </section>

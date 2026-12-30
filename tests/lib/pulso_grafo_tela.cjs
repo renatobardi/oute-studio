@@ -40,6 +40,19 @@ const issue = (n, status, repo = "exemplo") => no(`issue:${repo}/${n}`, "issue",
     return {c, p, erros, manda};
   };
 
+  // ---- título, PR e o que não pode tapar nó
+  {
+    const {c, p, erros} = await abre({}, foto([no("issue:exemplo/1", "issue", "unknown", {title: "Título de exemplo", state: "aberta"}), no("pr:exemplo/2", "artifact", "done", {title: "PR de exemplo", state: "merged"})], [liga("PRODUCES", "issue:exemplo/1", "pr:exemplo/2")]));
+    const texto = async i => p.innerText(`[data-no="${i}"] .no-texto`);
+    check("o cartão traz o título da issue e a situação do PR", (await texto("issue:exemplo/1")) === "Título de exemplo" && (await texto("pr:exemplo/2")) === "Entrou na main · PR de exemplo");
+    check("a ligação da issue com o PR aparece sem foco", (await p.$$(".liga-PRODUCES")).length === 1);
+    check("os botões de zoom ficam fora do grafo, e o mapa some se tudo está à vista", await p.evaluate(() => !document.querySelector("#grafo-palco [data-zoom]") && document.querySelector("#grafo-mapa").classList.contains("sobra")));
+    for (let i = 0; i < 6; i++) await p.click('[data-zoom="1.35"]');
+    await p.waitForTimeout(400);
+    check("e volta quando algo sai da vista", await p.evaluate(() => !document.querySelector("#grafo-mapa").classList.contains("sobra")));
+    check("título e PR: sem erro " + erros.join(" | "), !erros.length);
+    await c.close();
+  }
   // ---- cada tipo e cada estado: forma, borda e voz
   {
     const nos = TIPOS.flatMap(k => ESTADOS.map(e => no(`${k}-${e}`, k, e, k === "issue" ? {number: ESTADOS.indexOf(e)} : {})));
@@ -94,8 +107,15 @@ const issue = (n, status, repo = "exemplo") => no(`issue:${repo}/${n}`, "issue",
     await manda("fato", {ordem: 2, tipo: "node.upsert", node: {...no("run:c", "run", "running", {started_at: iso(1)}), rev: 2}});
     await manda("fato", {ordem: 3, tipo: "edge.upsert", edge: liga("SPAWNED", "issue:exemplo/1", "run:c")});
     await p.waitForSelector(seletor("run:c"));
-    await p.waitForTimeout(500);
-    const agora = await onde(), x = s => /translate\(([-\d.]+)px/.exec(s)[1];
+    /* a posição só vale com os nós parados: numa máquina ocupada, a transição passa dos 220 ms */
+    let agora = null;
+    for (let i = 0, era = ""; i < 40; i++) {
+      await p.waitForTimeout(300);
+      agora = await onde();
+      if (era === JSON.stringify(agora) && agora["run:b"] !== antes["run:b"]) break;
+      era = JSON.stringify(agora);
+    }
+    const x = s => /translate\(([-\d.]+)px/.exec(s)[1];
     check("fato novo: ninguém muda na horizontal e a câmera fica", Object.keys(antes).every(i => x(antes[i]) === x(agora[i])) && cam === await camera() && antes["run:b"] !== agora["run:b"]);
     await manda("fato", {ordem: 4, tipo: "node.patch", id: "run:b", rev: 4, set: {status: "failed", data: {state: "erro"}}});
     await p.waitForSelector(`${seletor("run:b")}[data-estado=failed]`);

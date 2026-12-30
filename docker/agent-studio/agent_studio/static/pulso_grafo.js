@@ -59,7 +59,8 @@
         const mae = n.data.type === "subagent" && pais.find(p => !visto.has(p));
         f = issue || (mae ? quem(mae, visto) : id);
       } else if (n.kind === "artifact" || n.kind === "gate") {
-        const run = ix.entra(id).filter(e => e.kind === "CONSUMES" || e.kind === "ASKS").map(e => e.from).sort(cedo).find(p => !visto.has(p));
+        const vem = k => ix.entra(id).filter(e => k.includes(e.kind)).map(e => e.from).sort(cedo).find(p => !visto.has(p));
+        const run = vem(["PRODUCES"]) || vem(["CONSUMES", "ASKS"]);
         if (run) f = quem(run, visto);
       }
       de.set(id, f);
@@ -222,11 +223,12 @@
   const TIPO = {agent: "Agente", issue: "Issue", run: "Execução", artifact: "Artefato", gate: "Pedido"};
   const ESTADO = {queued: "Na fila", running: "Rodando", waiting: "Esperando você", blocked: "Bloqueada", failed: "Falhou", done: "Concluída", unknown: "Sem novidade"};
   const RUN = {session: "Sessão", audit: "Auditoria", fix: "Correção", review: "Revisão", subagent: "Subagente"};
-  const LIGA = {SPAWNED: ["abriu", "aberta por"], EXECUTES: ["executa", "executada por"], ASKS: ["pediu", "pedido de"], CONSUMES: ["lê", "lido por"], BLOCKS: ["bloqueia", "bloqueada por"]};
+  const LIGA = {SPAWNED: ["abriu", "aberta por"], EXECUTES: ["executa", "executada por"], ASKS: ["pediu", "pedido de"], CONSUMES: ["lê", "lido por"], PRODUCES: ["levou a", "vem de"], BLOCKS: ["bloqueia", "bloqueada por"]};
+  const SITUACAO = {open: "Aberto", merged: "Entrou na main", closed: "Fechado sem entrar"};
   const nomeDo = n => n.kind === "agent" ? n.label[0].toUpperCase() + n.label.slice(1)
     : n.kind !== "run" ? n.label
     : n.data.type === "subagent" ? n.label : n.label ? `${RUN[n.data.type] || "Sessão"} · ${n.label}` : RUN[n.data.type] || "Sessão";
-  const conta = {novo, daFoto, aplica, indice, faixas, organiza, fechaSozinhos, espera, caminhos, maiorTrava, acesos, nomeDo, ESTADO, TIPO, L, A, ABERTOS};
+  const conta = {SITUACAO, novo, daFoto, aplica, indice, faixas, organiza, fechaSozinhos, espera, caminhos, maiorTrava, acesos, nomeDo, ESTADO, TIPO, L, A, ABERTOS};
   if (typeof module !== "undefined") { module.exports = conta; return; }
 
   // ------------------------------------------------ desenho
@@ -245,6 +247,7 @@
   }
   const glifo = (s, nome) => { const h = `/static/lucide.svg#${nome}`; if (s.firstChild.getAttribute("href") !== h) s.firstChild.setAttribute("href", h); };
 
+  raiz.PULSO_SITUACAO = SITUACAO;
   raiz.PulsoGrafo = function ({escolheu, resumo, nomeDa, ha, agora, lado}) {
     const palco = $("grafo-palco"), mundo = $("grafo-mundo"), camadaN = $("grafo-nos"), camadaG = $("grafo-grupos"), camadaE = document.createElementNS(SVG, "svg"), mapa = $("grafo-mapa");
     camadaE.setAttribute("class", "grafo-ligas");
@@ -284,9 +287,9 @@
       vai({k, x: w * k > vw - 40 ? 20 - x * k : (vw - w * k) / 2 - x * k, y: h * k > vh - 40 ? 20 - y * k : (vh - h * k) / 2 - y * k}, anda);
     }
     const tudo = anda => caixa(0, 0, Math.max(D.w, L), Math.max(D.h, A), anda);
-    /* A primeira vista: a largura toda, se der para ler, a partir do alto. O que não couber fica para baixo. */
+    /* A primeira vista: tudo, se der para ler; senão a largura toda, a partir do alto. O que não couber fica para baixo. */
     function comeco() {
-      const vw = palco.clientWidth, vh = palco.clientHeight, w = Math.max(D.w, L), h = Math.max(D.h, A), k = preso((vw - 40) / w, .45, 1);
+      const vw = palco.clientWidth, vh = palco.clientHeight, w = Math.max(D.w, L), h = Math.max(D.h, A), larga = preso((vw - 40) / w, .45, 1), k = Math.max(Math.min(larga, (vh - 40) / h), Math.min(larga, LEGIVEL));
       vai({k, x: Math.max(20, (vw - w * k) / 2), y: Math.max(20, (vh - h * k) / 2)}, false);
     }
     function zoom(f, x = palco.clientWidth / 2, y = palco.clientHeight / 2, anda = false) {
@@ -404,7 +407,7 @@
         const [i, f] = e.kind === "CONSUMES" ? [b, a] : [a, b], x1 = i[0] + L, y1 = i[1] + A / 2, x2 = f[0], y2 = f[1] + A / 2, c = Math.max(28, Math.abs(x2 - x1) / 2);
         const d = `M${x1.toFixed(1)} ${y1.toFixed(1)}C${(x1 + c).toFixed(1)} ${y1.toFixed(1)} ${(x2 - c).toFixed(1)} ${y2.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
         if (p.getAttribute("d") !== d) p.setAttribute("d", d);
-        const vivo = nb.status === "running" && e.kind === "SPAWNED" || e.kind === "CONSUMES" && na.status === "running";
+        const vivo = nb.status === "running" && e.kind === "SPAWNED" || e.kind === "PRODUCES" && na.kind === "run" && na.status === "running" || e.kind === "CONSUMES" && na.status === "running";
         const classe = `liga liga-${e.kind}${s && !noFoco ? " apagado" : ""}${noFoco && s ? " acesa" : ""}${crit && crit.has(e.from) && crit.has(e.to) ? " trava" : ""}${vivo ? " viva" : ""}${e.origin === "inferred" ? " deduzida" : ""}`;
         if (p.getAttribute("class") !== classe) p.setAttribute("class", classe);
       }
@@ -485,6 +488,8 @@
     function miniatura() {
       const c = mapa.getContext("2d"), dpr = devicePixelRatio || 1, w = mapa.clientWidth, h = mapa.clientHeight;
       if (!w || !D.w) return;
+      const [x0, y0, x1, y1] = [cam.x, cam.y, cam.x + D.w * cam.k, cam.y + D.h * cam.k];
+      mapa.classList.toggle("sobra", x0 >= 0 && y0 >= 0 && x1 <= palco.clientWidth && y1 <= palco.clientHeight);   // tudo à vista: o mapa só taparia nós
       if (mapa.width !== w * dpr) { mapa.width = w * dpr; mapa.height = h * dpr; }
       const k = Math.min((w - 12) / D.w, (h - 12) / D.h), cor = getComputedStyle(mapa), estilo = v => cor.getPropertyValue(v);
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -588,8 +593,8 @@
         if (d.repo) dados.push(["Repositório", d.repo]);
         if (d.host !== undefined) dados.push(["Máquina", nomeDa(d.host)]);
         if (n.kind === "agent") dados.push(["Sessões agora", String(d.runs)]);
-        if (n.kind === "artifact") dados.push(["Commit", d.commit || "não medido"]);
-        if (n.kind === "issue") dados.push(["Título", d.title || "ainda não chega ao studio"]);
+        if (n.kind === "artifact") dados.push(["No GitHub", SITUACAO[d.state] || "ainda não chega ao studio"], ["Título", d.title || "ainda não chega ao studio"], ["Commit", d.commit || "não medido"]);
+        if (n.kind === "issue") dados.push(["No GitHub", d.state ? d.state[0].toUpperCase() + d.state.slice(1) : "ainda não chega ao studio"], ["Título", d.title || "ainda não chega ao studio"]);
         if (d.type === "subagent") dados.push(["Modelo", d.model || "—"], ["Tokens", "somam na sessão que o abriu"]);
         if (d.since && n.kind === "gate") dados.push(["Esperando há", ha(agora() - Date.parse(d.since))]);
         const ligados = [...D.ix.sai(id).map(e => [LIGA[e.kind]?.[0] || e.kind, e.to, e.origin]), ...D.ix.entra(id).map(e => [LIGA[e.kind]?.[1] || e.kind, e.from, e.origin])];

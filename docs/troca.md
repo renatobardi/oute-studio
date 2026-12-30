@@ -14,13 +14,25 @@ Feito fora do servidor, com o código 0.8.14 (o que está na produção), o Surr
 
 Nada se perdeu nem se repetiu, na ida e na volta. A parada foi de 45 segundos. O `rebuild-state` no studio novo deu o mesmo estado.
 
-Falta ensaiar com uma cópia do banco de verdade, que é muito maior: o tempo de abrir pode ser outro.
+## Ensaio com o banco de verdade
+
+O banco do servidor é muito maior, e o tempo de abrir pode ser outro. Do MacBook, num horário calmo:
+
+```bash
+gh api -H 'Accept: application/vnd.github.raw' repos/renatobardi/oute-studio/contents/admin/ensaiar-troca | ssh oute-server bash -s
+```
+
+Ele baixa a última cópia do bucket e sobe o studio novo ao lado, numa rede fechada. Mede o tempo de abrir e de cada tela, confere que nenhuma tabela perdeu linha e abre o mesmo banco com a versão que está no ar, que é a prova da volta. O studio em uso segue funcionando e o bucket só é lido. No fim ele apaga só o que criou. Precisa de 7 GB de memória livre e de disco para duas vezes o banco; sem isso, para antes de começar.
+
+Só troque se a última linha for `Ensaio completo: pode trocar.`
 
 ## Antes
 
 1. A imagem da versão precisa estar no ghcr (o Actions a publica depois do merge).
 2. `git clone` do oute-studio no servidor, `.env` a partir do `.env.example`, com as mesmas pastas do `.env` do oute-agent (`OUTE_AGENT_STUDIO_DIR` e `OUTE_SURREALDB_DIR`). Se lá elas não estiverem definidas, os dados estão em volumes do Docker: pare e copie para pastas antes, porque o `up` não aceita volume.
 3. `scripts/oute-studio pull`.
+4. O ensaio com o banco de verdade passou, com esta mesma versão.
+5. O PR do oute-infra-ops que muda a cópia diária está pronto. Ela chama `oute studio backup`, do oute-agent, que deixa de funcionar quando o passo 6 tira o `OUTE_AGENT_STUDIO=1`.
 
 ## Troca
 

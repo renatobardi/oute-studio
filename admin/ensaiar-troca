@@ -6,11 +6,11 @@
 #   3. mede o tempo de abrir e de cada tela (até 10 s na primeira vez e 5 s na segunda), grava uma leitura de máquina e confere que nenhuma tabela perdeu linha
 #   4. abre o mesmo banco com a versão que está no ar: é a prova da volta
 # No fim apaga só o que ele criou: os containers, a rede e o volume com `studio-ensaio-` no nome. Do bucket, só lê.
-# Uso: ensaiar-troca [versão]   (sem ela, a 1.2.0)
+# Uso: ensaiar-troca [versão]   (sem ela, a 1.3.0)
 set -euo pipefail
 
 principal() {
-  local versao="${1:-1.2.0}" repo=ghcr.io/renatobardi/oute-studio
+  local versao="${1:-1.3.0}" repo=ghcr.io/renatobardi/oute-studio
   local surreal="surrealdb/surrealdb:v3.3.0@sha256:681c6c22c287421b5c7d99e0fde79b6e0d32c36c1ddeaab2762a1661cb04cd20"
   local env_file="${OUTE_HOME:-$HOME/.oute}/agent.env" bucket img antiga lista nome bytes livre memoria t0 falhas=0 rc
   local py=/opt/agent-studio/venv/bin/python dados=/data/agent-studio
@@ -111,7 +111,7 @@ leitura = {"resourceMetrics": [{"resource": {"attributes": recurso}, "scopeMetri
     {"name": "system.uptime", "gauge": {"dataPoints": [{"timeUnixNano": str(agora), "asDouble": 1.0}]}}]}]}]}
 s, t = pede("/v1/metrics", "AGENT_STUDIO_INGEST_TOKEN", json.dumps(leitura).encode())
 print(f"{'ok   ' if s == 200 else 'FALTA'}  grava a leitura de uma máquina: {s} em {t:.1f} s"); ruim |= s != 200
-for tela in ("/", "/maquinas", "/maquina?id=ensaio", "/conversas", "/sessoes", "/uso?hours=720", "/rodadas"):
+for tela in ("/", "/maquinas", "/maquina?id=ensaio", "/conversas", "/sessoes", "/uso?hours=720", "/issues?hours=720", "/rodadas"):
     vezes = [pede(tela + ("&" if "?" in tela else "?") + "full=1", "AGENT_STUDIO_READ_TOKEN") for _ in tetos]
     lenta = any(t > teto for (_, t), teto in zip(vezes, tetos))
     falha = lenta or any(s != 200 for s, _ in vezes)

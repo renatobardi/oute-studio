@@ -627,5 +627,5 @@ table.issues tfoot td { border-top: 1px solid var(--border); border-bottom: 0; b
   .barra-linha.issue-barra { grid-template-columns: minmax(0, 120px) minmax(0, 1fr) 84px; padding: 6px 0; }
   table.empilha tfoot { display: block; }
   .visoes { flex-wrap: wrap; border-radius: var(--radius-2xl); }
-  .filtro select, .filtro input { width: 100%; }
+  .pagina-topo:has(.visoes) :is(.filtro select, .filtro input) { width: 100%; }
 }

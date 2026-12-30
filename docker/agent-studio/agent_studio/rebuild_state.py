@@ -8,7 +8,7 @@ gerou. Só acrescenta e atualiza: não apaga nada do SurrealDB (volume perdido =
 Idempotente: rodar de novo não muda o resultado.
 
 - Ambiente (o do serviço no compose): `AGENT_STUDIO_DB`, `AGENT_STUDIO_SURREAL_URL`, `AGENT_STUDIO_SURREAL_PASS`
-  (e, se fugirem do padrão, `AGENT_STUDIO_SURREAL_USER|NS|DB`). Costura para os testes: `AGENT_STUDIO_REBUILD_CHUNK`
+  (e, se fugirem do padrão, `AGENT_STUDIO_SURREAL_USER|NS|DB|AUTH`). Costura para os testes: `AGENT_STUDIO_REBUILD_CHUNK`
   (linhas por bloco, padrão 2000).
 - Saída (stdout), cinco linhas; as três primeiras: `antes: rodadas=<n> workers=<n> sessoes=<n> pedidos=<n> conversas=<n> etapas=<n> acoes=<n>`,
   `lidas: logs=<n> spans=<n> marcas=<n>` (marcas = linhas da `action_marks`, #510) e `depois: …` (a contagem do SurrealDB antes e depois).
@@ -140,15 +140,14 @@ def rebuild_plans(con, surreal, chunk=2000):
 
 
 def main():
-    url = os.environ.get("AGENT_STUDIO_SURREAL_URL", "")
-    password = os.environ.get("AGENT_STUDIO_SURREAL_PASS", "")
-    if not url or not password:
-        print("rebuild-state: AGENT_STUDIO_SURREAL_URL e AGENT_STUDIO_SURREAL_PASS vazios no ambiente do serviço",
-              file=sys.stderr)
+    try:
+        surreal = Surreal.from_env(timeout=120.0)
+    except ValueError as e:
+        print(f"rebuild-state: {e}", file=sys.stderr)
         return 2
-    surreal = Surreal(url, os.environ.get("AGENT_STUDIO_SURREAL_USER", "root"), password,
-                      ns=os.environ.get("AGENT_STUDIO_SURREAL_NS", "oute"),
-                      db=os.environ.get("AGENT_STUDIO_SURREAL_DB", "studio"), timeout=120.0)
+    if surreal is None:
+        print("rebuild-state: AGENT_STUDIO_SURREAL_URL vazio no ambiente do serviço", file=sys.stderr)
+        return 2
     path = os.environ.get("AGENT_STUDIO_DB", "/data/agent-studio/agent-studio.duckdb")
     try:
         chunk = max(1, int(os.environ.get("AGENT_STUDIO_REBUILD_CHUNK", "2000")))

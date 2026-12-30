@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # oute-studio: liga, copia e conserta o agent-studio no servidor.
 #   oute-studio up [--novo] | down | status | logs | pull
-#   oute-studio backup [--check <nome|latest>] | replay … | rebuild-state
+#   oute-studio backup [--check <nome|latest>] | replay … | rebuild-state | carrega …
 set -euo pipefail
 
 # resolve symlinks (o comando instalado em ~/.local/bin aponta para cá); sem readlink -f (macOS antigo)
@@ -22,6 +22,22 @@ need() { command -v "$1" >/dev/null || die "precisa de '$1' nesta máquina"; }
 env_get() { sed -n "s/^[[:space:]]*$1=//p" "$ROOT/.env" 2>/dev/null | sed "s/[[:space:]]*#.*//; s/^[\"']//; s/[\"']\$//" | tail -1; }
 # nome seguro para partição do bucket: minúsculo, [a-z0-9_-], até 40
 slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '-' | sed 's/^-*//; s/-*$//' | cut -c1-40; }
+# --- o studio num LXC próprio (OUTE_STUDIO_LXC no .env): a cópia, o replay e o resto seguem iguais, com a credencial do
+# bucket só nesta máquina; o que muda é onde o docker roda. Só o `exec -i` recebe o stdin: o `lxc exec` leria o de quem
+# chamou, e um laço perderia as linhas. O PATH de um serviço do systemd não tem /snap/bin, onde o LXD põe o lxc.
+STUDIO_LXC="${OUTE_STUDIO_LXC:-$(env_get OUTE_STUDIO_LXC || true)}"
+LXC_DADOS=/srv/studio/dados
+if [[ -n "$STUDIO_LXC" ]]; then
+  [[ "$STUDIO_LXC" =~ ^[a-z][a-z0-9-]*$ ]] || die "OUTE_STUDIO_LXC não é um nome de LXC"
+  PATH="$PATH:/snap/bin"
+  COMPOSE=(docker compose -f /opt/app/deploy/compose.yaml --env-file /opt/app/.env)
+  no_lxc() { lxc exec "$STUDIO_LXC" -T -- "$@"; }
+  docker() {
+    if [[ "${1:-} ${2:-}" == "exec -i" ]]; then no_lxc docker "$@"; else no_lxc docker "$@" </dev/null; fi
+  }
+fi
+fora_do_lxc() { [[ -z "$STUDIO_LXC" ]] || die "aqui o studio está no LXC $STUDIO_LXC: quem baixa e sobe é o deploy automático do oute-infra-ops"; }
+
 OUTE_HOST="$(slug "${OUTE_HOST:-$(env_get OUTE_HOST || true)}")"
 [[ -n "$OUTE_HOST" ]] || OUTE_HOST="$(slug "$(hostname -s 2>/dev/null || hostname)")"
 # a instância continua `oute-agent`: ela está no nome das cópias no bucket e na origem da telemetria já gravada
@@ -91,7 +107,7 @@ outro_studio() {
 studio_up() {
   local novo=0
   case "${1:-}" in "") ;; --novo) novo=1 ;; *) echo "uso: oute-studio up [--novo]" >&2; exit 2 ;; esac
-  need docker; host_secrets; agent_studio_up; outro_studio
+  fora_do_lxc; need docker; host_secrets; agent_studio_up; outro_studio
   if [[ $novo == 0 && ! -s "$OUTE_AGENT_STUDIO_DIR/agent-studio.duckdb" ]]; then
     die "não há agent-studio.duckdb em $OUTE_AGENT_STUDIO_DIR. Confira a pasta; para começar um banco vazio de propósito: oute-studio up --novo"
   fi
@@ -103,7 +119,7 @@ studio_up() {
 }
 # o token do ghcr só existe no agent.env: entra, baixa e sai, sem deixar credencial no ~/.docker/config.json
 studio_pull() {
-  need docker; load_agent_env
+  fora_do_lxc; need docker; load_agent_env
   [[ -n "${GHCR_TOKEN:-}" ]] || die "GHCR_TOKEN ausente em $AGENT_ENV_FILE"
   local rc=0
   printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${GHCR_USER:-renatobardi}" --password-stdin >/dev/null 2>&1 || die "login no ghcr falhou"
@@ -245,9 +261,11 @@ studio_rebuild_state() {
   agent_studio_enabled \
     || die "oute-studio rebuild-state só roda no host com o agent-studio (OUTE_AGENT_STUDIO=1 no .env, o oute-server)"
   need docker
-  host_secrets; agent_studio_up
-  docker ps -q -f name='^oute-surrealdb$' -f status=running | grep -q . \
-    || die "o container oute-surrealdb não está de pé (oute-studio up)"
+  if [[ -z "$STUDIO_LXC" ]]; then
+    host_secrets; agent_studio_up
+    docker ps -q -f name='^oute-surrealdb$' -f status=running | grep -q . \
+      || die "o container oute-surrealdb não está de pé (oute-studio up)"
+  fi
   echo "parando o agent-studio (a ingestão fica na fila do collector)..."
   "${COMPOSE[@]}" stop agent-studio >/dev/null || die "não consegui parar o agent-studio"
   local rc=0 up=0
@@ -338,11 +356,19 @@ studio_backup() {
   return "$rrc"
 }
 studio_backup_check() {
-  local name="$1" bucket list out rc=0 re f
+  local name out rc=0
+  studio_backup_ready
+  name="$(studio_backup_nome "$1")" || exit 1
+  out="$(rclone cat "oci:$(studio_backup_bucket)/$STBK_DIR/$name" | docker exec -i "$STBK_CONTAINER" "$STBK_PY" -m agent_studio.backup --check)" || rc=$?
+  [[ "$rc" == 0 ]] || die "a cópia $name não abre como banco do agent-studio"
+  echo "cópia íntegra: oci:$(studio_backup_bucket)/$STBK_DIR/$name"
+  echo "linhas: $(studio_backup_rows "$out")"
+}
+# <nome|latest> -> o nome de uma cópia que existe no bucket
+studio_backup_nome() {
+  local name="$1" list re f
   [[ "$name" == latest || "$name" =~ ^[a-z0-9_-]+-[0-9]{8}T[0-9]{6}Z\.duckdb$ ]] \
     || die "nome fora do formato (<host>-<instância>-<data UTC>.duckdb): use o nome de uma cópia do bucket, ou latest"
-  studio_backup_ready
-  bucket="$(studio_backup_bucket)"
   list="$(studio_backup_list)" || die "não consegui listar $STBK_DIR no bucket"
   if [[ "$name" == latest ]]; then  # a mais nova desta origem (o nome tem a data UTC: a ordem do texto é a do tempo)
     re="^$OUTE_HOST-$OUTE_INSTANCE-[0-9]{8}T[0-9]{6}Z\\.duckdb\$"
@@ -350,11 +376,57 @@ studio_backup_check() {
     [[ -n "$name" ]] || die "nenhuma cópia de $OUTE_HOST-$OUTE_INSTANCE em $STBK_DIR no bucket"
   fi
   grep -qF "$name;" <<<"$list" || die "cópia não encontrada no bucket: $STBK_DIR/$name"
-  out="$(rclone cat "oci:$bucket/$STBK_DIR/$name" | docker exec -i "$STBK_CONTAINER" "$STBK_PY" -m agent_studio.backup --check)" || rc=$?
-  [[ "$rc" == 0 ]] || die "a cópia $name não abre como banco do agent-studio"
-  echo "cópia íntegra: oci:$bucket/$STBK_DIR/$name"
-  echo "linhas: $(studio_backup_rows "$out")"
+  printf '%s\n' "$name"
 }
+
+# --- oute-studio carrega: põe um banco no volume do LXC, com o studio de lá parado. De uma cópia do bucket (para provar
+# o LXC com o studio antigo no ar) ou da pasta do studio antigo já parado (no dia da mudança). O banco que já estiver lá é
+# guardado com outro nome, nunca apagado; a pasta de origem só é lida.
+carrega_usage() { echo "uso: oute-studio carrega <nome da cópia no bucket | latest> | --da-pasta <pasta do DuckDB>" >&2; }
+studio_carrega() {
+  local de="${1:-}" pasta="" db=agent-studio.duckdb nome soma de_pe
+  [[ -n "$STUDIO_LXC" ]] || die "carrega é para o studio num LXC (OUTE_STUDIO_LXC no .env)"
+  agent_studio_enabled || die "esta máquina não cuida do agent-studio (OUTE_AGENT_STUDIO=1 no .env)"
+  need lxc
+  no_lxc test -d "$LXC_DADOS" </dev/null || die "o LXC $STUDIO_LXC não tem $LXC_DADOS (ops/provision_lxc.sh)"
+  de_pe="$(docker ps -q -f "name=^$STBK_CONTAINER\$")" || die "o docker do LXC $STUDIO_LXC não responde"
+  [[ -z "$de_pe" ]] || die "o studio do LXC está de pé. Pare o timer do deploy e depois ele: oute-studio down"
+  if [[ "$de" == --da-pasta ]]; then
+    pasta="${2:-}"
+    [[ $# == 2 && "$pasta" == /* ]] || { carrega_usage; exit 2; }
+    # o docker desta máquina, não o do LXC
+    if command -v docker >/dev/null && command docker ps -q -f "name=^$STBK_CONTAINER\$" -f status=running | grep -q .; then
+      die "o studio antigo ainda está gravando em $pasta. Pare antes: docker stop $STBK_CONTAINER"
+    fi
+    sudo test -s "$pasta/$db" || die "não há $db em $pasta"
+    # o que o DuckDB ainda não juntou ao arquivo principal: sem ele, faltariam as últimas linhas
+    sudo test ! -s "$pasta/$db.wal" || die "há um $db.wal em $pasta: o studio antigo não fechou o banco. Suba e pare com docker stop -t 60"
+    echo "copiando $pasta/$db para o LXC $STUDIO_LXC..."
+    sudo cat "$pasta/$db" | carrega_recebe || die "a cópia parou no meio; o banco que estava no LXC não mudou"
+    soma="$(sudo sha256sum "$pasta/$db" | cut -d' ' -f1)"
+    [[ "$(no_lxc sha256sum "$LXC_DADOS/.chegando" </dev/null | cut -d' ' -f1)" == "$soma" ]] \
+      || die "o arquivo que chegou é diferente do original; o banco que estava no LXC não mudou"
+  else
+    [[ $# == 1 && -n "$de" && "$de" != -* ]] || { carrega_usage; exit 2; }
+    need rclone; oci_remote_env || die "item oci-storage ausente no vault (oute secrets refresh, no oute-agent)"
+    nome="$(studio_backup_nome "$de")" || exit 1
+    echo "baixando $nome para o LXC $STUDIO_LXC..."
+    rclone cat "oci:$(studio_backup_bucket)/$STBK_DIR/$nome" | carrega_recebe || die "o download parou no meio; o banco que estava no LXC não mudou"
+    soma="$(studio_backup_list | sed -n "s/^$nome;//p")"
+    [[ "$(no_lxc stat -c %s "$LXC_DADOS/.chegando" </dev/null)" == "$soma" ]] \
+      || die "o tamanho que chegou é diferente do bucket; o banco que estava no LXC não mudou"
+  fi
+  no_lxc bash -s -- "$LXC_DADOS" "$db" <<'EOF2' || die "não pus o banco no lugar"
+set -euo pipefail
+cd "$1"
+quando="$(date -u +%Y%m%dT%H%M%SZ)"
+for f in "$2" "$2.wal"; do [ ! -e "$f" ] || mv -n "$f" "antes-$quando-$f"; done
+chown 10001:10001 .chegando
+mv -n .chegando "$2"
+EOF2
+  echo "banco no lugar. Falta remontar o estado: oute-studio rebuild-state (ele também sobe o studio)"
+}
+carrega_recebe() { no_lxc bash -c "umask 077; cat > '$LXC_DADOS/.chegando'"; }
 
 usage() {
   cat >&2 <<'EOF'
@@ -365,6 +437,7 @@ uso: oute-studio <comando>
   pull              baixa a imagem da versão deste checkout
   backup [--check <nome|latest>]   cópia consistente do DuckDB no bucket de telemetria; --check abre uma cópia e conta as linhas
   replay --from <ISO> --to <ISO> [--signal s] [--host h] [--legacy]   reenvia o bucket de telemetria ao studio
+  carrega <nome|latest> | --da-pasta <pasta>   põe um banco no volume do LXC, com o studio de lá parado
   rebuild-state     remonta o estado do SurrealDB a partir do DuckDB, com o studio parado
 EOF
 }
@@ -374,6 +447,7 @@ case "${1:-}" in
   status) need docker; compose_leve ps ;;
   logs)   need docker; compose_leve logs --tail=100 "${@:2}" ;;
   pull)   studio_pull ;;
+  carrega) studio_carrega "${@:2}" ;;
   replay) studio_replay "${@:2}" ;;
   rebuild-state) [[ $# == 1 ]] || { echo "uso: oute-studio rebuild-state (sem argumentos)" >&2; exit 2; }
                  studio_rebuild_state ;;

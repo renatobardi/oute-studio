@@ -125,6 +125,19 @@ OUT="$(AGENT_STUDIO_REBUILD_CHUNK=1 "${REB[@]}" 2>&1)"
 snap "$TMP/bloco1.json"
 check "blocos de 1 linha num SurrealDB vazio: o mesmo estado da ingestão" cmp -s "$TMP/ingestao.json" "$TMP/bloco1.json"
 
+# ---------------------------------------------------------------- banco compartilhado: usuário que só existe no banco do studio
+DBU=(env AGENT_STUDIO_SURREAL_AUTH=database AGENT_STUDIO_SURREAL_USER=app_prd AGENT_STUDIO_SURREAL_NS=oute_studio AGENT_STUDIO_SURREAL_DB=prd)
+APP_PASS="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+surreal_q "DEFINE NAMESPACE oute_studio; USE NS oute_studio; DEFINE DATABASE prd; USE DB prd; DEFINE USER app_prd ON DATABASE PASSWORD '$APP_PASS' ROLES OWNER" >/dev/null
+cmp_antes="$(sstate pedido)"
+OUT="$(AGENT_STUDIO_SURREAL_PASS="$APP_PASS" "${DBU[@]}" env AGENT_STUDIO_DB="$DB" AGENT_STUDIO_SURREAL_URL="$SURREAL_URL" PYTHONPATH="$PKG" "$STUDIO_PY" -m agent_studio.rebuild_state 2>&1)"; RC=$?
+check "usuário de banco: remonta o mesmo estado" bash -c '[ "$1" = 0 ] && grep -qx "depois: rodadas=1 workers=1 sessoes=2 pedidos=3 conversas=1 etapas=0 acoes=0" <<<"$2"' _ "$RC" "$OUT"
+check "e não toca no banco dos outros" test "$(sstate pedido)" = "$cmp_antes"
+OUT="$(AGENT_STUDIO_SURREAL_PASS="$APP_PASS" "${DBU[@]}" env AGENT_STUDIO_SURREAL_AUTH=root AGENT_STUDIO_DB="$DB" AGENT_STUDIO_SURREAL_URL="$SURREAL_URL" PYTHONPATH="$PKG" "$STUDIO_PY" -m agent_studio.rebuild_state 2>&1)"; RC=$?
+check "o mesmo usuário não entra como root" test "$RC" = 1
+OUT="$(AGENT_STUDIO_SURREAL_PASS="$APP_PASS" "${DBU[@]}" env AGENT_STUDIO_SURREAL_AUTH=outro AGENT_STUDIO_SURREAL_URL="$SURREAL_URL" PYTHONPATH="$PKG" "$STUDIO_PY" -m agent_studio.rebuild_state 2>&1)"; RC=$?
+check "modo desconhecido: rc 2, sem mostrar a senha" bash -c '[ "$1" = 2 ] && grep -q AGENT_STUDIO_SURREAL_AUTH <<<"$2" && ! grep -qF "$3" <<<"$2"' _ "$RC" "$OUT" "$APP_PASS"
+
 # ---------------------------------------------------------------- 4. falhas do one-off
 OUT="$(env AGENT_STUDIO_DB="$DB" AGENT_STUDIO_SURREAL_URL="$SURREAL_URL" PYTHONPATH="$PKG" "$STUDIO_PY" -m agent_studio.rebuild_state 2>&1)"; RC=$?
 check "sem a senha do SurrealDB: rc 2, diz qual variável" bash -c '[ "$1" = 2 ] && grep -q AGENT_STUDIO_SURREAL_PASS <<<"$2"' _ "$RC" "$OUT"

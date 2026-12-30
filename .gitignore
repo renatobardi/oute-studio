@@ -15,3 +15,6 @@ scripts/ops/
 
 # swift (tray/)
 .build/
+
+# endereços da instalação
+ops/local.env

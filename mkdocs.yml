@@ -4,6 +4,7 @@ nav:
   - Início: index.md
   - Decisões: adr/0008-agent-studio.md
   - Ler o banco: studio-banco.md
-  - Trocar e voltar: troca.md
+  - Ir para o LXC: lxc.md
+  - Trocar no mesmo servidor: troca.md
 plugins:
   - techdocs-core

@@ -711,6 +711,16 @@ Adendo da issue #832, pedido do Bardi em 2026-10-12 e liberado em `aidlc:build`.
 
 **Pendente, no PR e na issue:** o quadro de 7 dias (chamadas e custo de subagente por papel e origem) e a recomendação sobre manter a redação do Haiku em subagente. Os dois dependem de dados depois do deploy do agent-studio.
 
+### LXC próprio (oute-studio 1.3.2)
+
+Decisão do Bardi em 29/12/2026: o studio sai do compose do servidor e vai para um LXC só dele, no padrão do oute-infra-ops (deploy por imagem assinada, ADR-0018 de lá).
+
+- **SurrealDB compartilhado.** O estado vai para o `oute-surreal-db`, com um usuário de nível de banco. Ele é derivado e se remonta do DuckDB, então a falta dele não perde dado: a ingestão responde 503 e a fila das máquinas reenvia.
+- **DuckDB continua do studio.** É um arquivo com um escritor só, e o Postgres compartilhado não serve para esse volume e essas consultas. Fica num volume do LXD separado do LXC, com a cópia diária no bucket.
+- **A cópia roda no servidor, não no LXC.** Assim a credencial do bucket não entra no LXC.
+- **Uma imagem só muda de lugar se for assinada.** O servidor confere que ela saiu do `versao.yml` na main.
+- **Perda aceita:** a telemetria do próprio studio deixa de sair, porque o LXC não alcança o coletor do servidor.
+
 ## Opções consideradas
 - **Pagar um plano maior do Langfuse (Core, Pro):** resolve a janela, não o "tudo com conteúdo" (governança: SaaS na UE só recebe metadados) nem a consulta sem limite. Descartado.
 - **Langfuse self-hosted:** guarda sem prazo, mas traz ClickHouse, Postgres, Redis e S3 para operar, e continua só com traces. Fora do mapa.

@@ -2,6 +2,17 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
+## 1.8.4 (30/12/2026)
+
+O grafo do Pulso, ajustado com o que o dado real mostrou.
+
+- O PR aparece assim que uma sessão trabalha nele, ligado a ela. Sem a sessão na tela, ele se liga à issue.
+- Issue e PR mostram o título, e o PR diz se está aberto ou se entrou na main. Isso depende do oute-kit 1.17 ou mais novo.
+- Os botões de zoom foram para a barra do alto e não tapam mais nada. O mapa pequeno some quando tudo está à vista.
+- O grafo ficou mais alto e abre mostrando mais.
+
+**No servidor:** ainda não instalada.
+
 ## 1.8.3 (30/12/2026)
 
 A troca foi feita em 30/12/2026, e o `admin/trocar-lxc` fica com o que ela ensinou.

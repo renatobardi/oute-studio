@@ -328,7 +328,7 @@
     const d = n.data, ha_ = iso => `há ${ha(agora() - t(iso))}`;
     if (n.kind === "agent") return `${maquina ? "" : nomeDa(d.host) + " · "}${d.runs} ${d.runs === 1 ? "sessão" : "sessões"}`;
     if (n.kind === "issue") return d.title || d.repo;
-    if (n.kind === "artifact") return d.repo;
+    if (n.kind === "artifact") return [raiz.PULSO_SITUACAO[d.state], d.title || d.repo].filter(Boolean).join(" · ");
     if (n.kind === "gate") return `Espera sua resposta ${ha_(d.since)}`;
     if (d.ended_at) return `Terminou ${ha_(d.ended_at)}`;
     const custo = d.cost_usd === null || d.cost_usd === undefined ? "" : ` · ${dolar(d.cost_usd)}`;

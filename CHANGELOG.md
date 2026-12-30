@@ -2,6 +2,17 @@
 
 Da mais nova para a mais antiga. Cada versão tem uma tag e uma [release](https://github.com/renatobardi/oute-studio/releases).
 
+## 1.2.0 (29/12/2026)
+
+O studio passa a saber de qual issue é cada conversa, também no histórico. É a base da página Issues, que vem na próxima versão.
+
+- `GET /v1/issues`: o gasto de cada issue por etapa (escrever, corrigir, auditar), por modelo e por dia. A soma das issues com o que não tem issue é o total da página Uso.
+- Cada número diz de onde veio: **medido**, quando o oute-kit informou a issue, ou **deduzido** do nome da sessão, que é o caso do histórico mais antigo.
+- As decisões ficam numa tabela nova, `conversation_issue`, só de acréscimo. O histórico é lido em lotes na primeira subida, sem parar a ingestão. Nada do que já existe muda.
+- O ensaio da troca mede essa leitura e mostra que parte do gasto tem issue, por semana.
+
+**No servidor:** ainda não instalada.
+
 ## 1.1.1 (29/12/2026)
 
 A primeira tela depois de subir deixa de esperar o disco. No ensaio com o banco do servidor, a página inicial levou 28 segundos.

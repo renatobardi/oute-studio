@@ -11,6 +11,8 @@ consulta agregada de uso (`GET /v1/usage`, ADR-08 §9, #203), os alertas do pipe
 - `GET /v1/usage`: só leitura, credencial de leitura; janela inválida = 400; leitura que falha = 500.
   Com `rodada=<id>` (#844) devolve só o total da rodada do swarm (`rodada`, `totals`), sem janela = o máximo do ADR-08; id fora de
   `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` = 400. É o custo que o `--budget` do modo dark confere (`oute-swarm spawn`).
+- `GET /v1/issues` (oute-studio#10): só leitura, credencial de leitura; o gasto por issue, etapa, modelo e dia (`issues.py`). Aceita a janela do
+  `/v1/usage`, `repo=` e `custo=pago`; parâmetro inválido = 400; leitura que falha = 500.
 - `GET /v1/alerts`: só leitura, credencial de leitura; `at` inválido = 400; leitura que falha = 500.
 - `GET /v1/plans` (#746): só leitura, credencial de leitura; plano de cada assinatura e histórico, ou o valor no dia (`day=`, `subscription=`); leitura que falha = 500.
 - `GET /v1/prices`: só leitura, credencial de leitura; preço vigente e histórico por modelo (#339); leitura que falha = 500.
@@ -43,7 +45,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from . import store as store_mod
-from . import (acoes as acoes_mod, auth as auth_mod, config as config_mod, etapas as etapas_mod, maquinas as maquinas_mod, otlp, planos as planos_mod, prices as prices_mod, state, telemetry, tray as tray_mod,
+from . import (acoes as acoes_mod, auth as auth_mod, config as config_mod, etapas as etapas_mod, maquinas as maquinas_mod, otlp, planos as planos_mod, prices as prices_mod, repo as repo_mod, state, telemetry, tray as tray_mod,
                tz as tz_mod, web)
 
 log = logging.getLogger("agent_studio")
@@ -83,7 +85,7 @@ READY_LOCK_WAIT_S = 2.0       # quanto o /readyz espera a trava do escritor ante
 READY_MAX_WRITE_AGE_S = 900   # ingestão chegando e nada gravado há mais que isto = não pronto (as métricas chegam a cada 5 min)
 
 
-def create_app(store, token, surreal=None, tel=None, on_shutdown=None, config=None, read_token=None, price_job=None, mark_token=None, phase_job=None,
+def create_app(store, token, surreal=None, tel=None, on_shutdown=None, config=None, read_token=None, price_job=None, mark_token=None, phase_job=None, issue_job=None,
                ingest_slots=INGEST_SLOTS, ingest_wait=INGEST_WAIT_S,
                ready_lock_wait=READY_LOCK_WAIT_S, ready_max_write_age=READY_MAX_WRITE_AGE_S):
     """`token` = credencial de ingestão; `read_token` = a de leitura (sem ela, uma só para tudo: transição da #256);
@@ -101,7 +103,11 @@ def create_app(store, token, surreal=None, tel=None, on_shutdown=None, config=No
             price_job.start()  # a conferência de preços (#339) em segundo plano; falha dela nunca chega aqui
         if phase_job:
             phase_job.start()  # a fase das conversas e o Jev (#749) em segundo plano; falha dela nunca chega aqui
+        if issue_job:
+            issue_job.start()  # a issue de cada conversa (oute-studio#10) em segundo plano; falha dela nunca chega aqui
         yield
+        if issue_job:
+            issue_job.stop()
         if price_job:
             price_job.stop()
         if phase_job:
@@ -315,6 +321,29 @@ def create_app(store, token, surreal=None, tel=None, on_shutdown=None, config=No
             "prices": {"models": len(config.prices), "errors": config.errors},
             **result,
         })
+
+    # ------------------------------------------------ gasto por issue (oute-studio#10)
+    @app.get("/v1/issues")
+    async def v1_issues(request: Request):
+        """O gasto de cada issue na janela, por etapa, modelo e dia. `repo=` e `custo=pago` valem como nas telas."""
+        if not auth.reader(request):
+            tel.warn("unauthorized", "recusado: token ausente ou errado (issues)")
+            return JSONResponse({"message": "unauthorized"}, status_code=401)
+        args = request.query_params
+        try:
+            (from_ns, to_ns), zone = _window(args), _zone(args, config)
+            if args.get("custo", "lista") not in ("lista", "pago"):
+                raise ValueError("custo inválido: use lista ou pago")
+        except ValueError as e:
+            return JSONResponse({"message": str(e)}, status_code=400)
+        try:
+            result = await run_in_threadpool(store.issues, from_ns, to_ns, config.prices, zone, repo_mod.parse(args.get("repo")),
+                                             args.get("custo") == "pago")
+        except Exception as e:  # noqa: BLE001 — leitura que falhou: 500, a causa só no stderr
+            tel.warn("issues-failed", "consulta de issues falhou, respondi 500: %s", type(e).__name__, level=logging.ERROR)
+            detail.exception("consulta de issues falhou")
+            return JSONResponse({"message": "consulta falhou"}, status_code=500)
+        return JSONResponse({"from": _iso(from_ns), "to": _iso(to_ns), "time": "hora do fato (UTC)", **result})
 
     # ------------------------------------------------ alertas do pipeline (#204)
     @app.get("/v1/alerts")

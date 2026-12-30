@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Testes da página Pulso (oute-studio#4): os textos (node), a página que o servidor manda e, onde há Playwright com um Chromium,
+# Testes da página Pulso (oute-studio#4 e #18): os textos e as contas do grafo (node), a página que o servidor manda e, onde há Playwright com um Chromium,
 # a jornada num navegador. No CI, sem navegador, a jornada é pulada e o teste diz; CHROMIUM=<binário> escolhe outro.
 # Uso: tests/agent-studio-pulso.test.sh   (sai != 0 se algum caso falhar)
 set -uo pipefail
@@ -14,6 +14,9 @@ studio_init
 node "$ROOT/tests/lib/pulso_textos.cjs" > "$TMP/js.out" 2>&1; rc=$?
 check "os textos rodaram" test "$rc" = 0
 check_py_lines "$TMP/js.out"
+node "$ROOT/tests/lib/pulso_grafo_conta.cjs" > "$TMP/conta.out" 2>&1; rc=$?
+check "as contas do grafo rodaram" test "$rc" = 0
+check_py_lines "$TMP/conta.out"
 
 studio_start "$TMP/srv" || die "o serviço não subiu"
 ler() { curl -fsS -H "Authorization: Bearer $STUDIO_TOKEN" "$STUDIO_URL$1"; }
@@ -23,7 +26,7 @@ check "o item do menu está ativo" grep -q 'href="/pulso" aria-current="page"' "
 check "sem sessão, a página diz" grep -q "Nenhum agente trabalhando agora\." "$TMP/p.html"
 check "sem script nem estilo embutidos" bash -c '! grep -qiE "<script(>| [^>]*>)[^<]|<style|[ \"]style=|[ \"]on[a-z]+=\"" "$1"' _ "$TMP/p.html"
 JS="$ROOT/docker/agent-studio/agent_studio/static/pulso.js"
-check "o script só escreve texto" bash -c '! grep -qE "innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|https?://" "$1"' _ "$JS"
+check "os scripts só escrevem texto" bash -c '! grep -qE "innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|https?://" <(sed "s#http://www.w3.org/2000/svg##" "$1" "$2")' _ "$JS" "${JS%.js}_grafo.js"
 
 # tokens iguais aos da página da conversa: o mesmo dado por dois caminhos (o log no Pulso, o span na conversa)
 STUDIO_LIB="$STUDIO_LIB" python3 - "$TMP" <<'PY'
@@ -49,6 +52,9 @@ if node -e 'const p=require("playwright");process.exit(require("fs").existsSync(
   URL="$STUDIO_URL" TOKEN="$STUDIO_TOKEN" node "$ROOT/tests/lib/pulso_tela.cjs" > "$TMP/tela.out" 2>&1; rc=$?
   check "a jornada no navegador terminou" test "$rc" = 0
   check_py_lines "$TMP/tela.out"
+  URL="$STUDIO_URL" TOKEN="$STUDIO_TOKEN" node "$ROOT/tests/lib/pulso_grafo_tela.cjs" > "$TMP/grafo.out" 2>&1; rc=$?
+  check "o grafo no navegador terminou" test "$rc" = 0
+  check_py_lines "$TMP/grafo.out"
 else
   echo "pulado: sem Playwright com Chromium, a jornada no navegador não rodou"
 fi
